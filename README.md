@@ -44,6 +44,10 @@ For updates, run `docker compose up -d --build --wait` again from the same direc
 
 ## 실시간 토큰 연결 · Live token sync
 
+공식 리그를 사용한다면 [기기 연결 가이드 · Device setup guide](docs/device-setup.md)를 따라 하세요.
+
+For the hosted league, follow the [device setup guide](docs/device-setup.md).
+
 1. 닉네임으로 프로필을 만들고 복구 키를 보관합니다. 다른 브라우저에서도 같은 서버에 접속한 뒤 복구 키로 로그인할 수 있습니다.
 2. 연결 및 설정에서 기기 연결 키를 만든 뒤 AI 도구를 쓰는 컴퓨터에 수집기를 다운로드합니다.
 3. 다운로드한 폴더에서 아래 명령을 실행하고 키를 붙여넣습니다. 컴퓨터마다 별도의 키를 발급합니다.
