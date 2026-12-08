@@ -2,6 +2,7 @@ import { once } from 'node:events';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -15,6 +16,71 @@ test('weeks run from Monday to Monday in UTC', () => {
   assert.deepEqual(currentWeek(new Date('2026-12-01T20:30:00Z')), {
     start: '2026-11-30', end: '2026-12-07', today: '2026-12-01',
   });
+});
+
+test('concurrent registrations cannot claim the same nickname under different spellings', async (t) => {
+  const server = createLeague().listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const api = 'http://127.0.0.1:' + server.address().port + '/api/';
+  const post = (path, body, cookie) => fetch(api + path, {
+    method: 'POST', body: JSON.stringify(body),
+    headers: { 'Content-Type': 'application/json', ...(cookie ? { Cookie: cookie } : {}) },
+  });
+  const responses = await Promise.all(['  Moon   하늘 ', 'ｍｏｏｎ 하늘'].map((nickname) => post('register', { nickname })));
+  assert.deepEqual(responses.map((response) => response.status).sort(), [201, 409]);
+  const duplicate = responses.find((response) => response.status === 409);
+  assert.deepEqual(await duplicate.json(), { error: 'nicknameTaken' });
+  assert.equal(duplicate.headers.get('set-cookie'), null);
+  const owner = responses.find((response) => response.status === 201);
+  const { recoveryKey } = await owner.json();
+  assert.equal((await post('login', { key: recoveryKey })).status, 200);
+  assert.equal((await post('register', { nickname: 'Moon 하늘 2' })).status, 201);
+  await post('account/delete', {}, owner.headers.get('set-cookie').split(';')[0]);
+  assert.equal((await post('register', { nickname: 'MOON 하늘' })).status, 201);
+});
+
+test('migration reserves names without changing existing profiles or recovery keys', async (t) => {
+  const route = await mkdtemp(join(tmpdir(), 'league-nickname-migration-'));
+  const filename = join(route, 'old.sqlite');
+  const old = new DatabaseSync(filename);
+  old.exec(`
+    CREATE TABLE players (
+      id TEXT PRIMARY KEY, nickname TEXT NOT NULL, secret_hash TEXT UNIQUE NOT NULL,
+      public_league INTEGER NOT NULL DEFAULT 0
+    );
+  `);
+  const seed = old.prepare('INSERT INTO players VALUES (?, ?, ?, 1)');
+  const existing = [['a'.repeat(64), 'River'], ['b'.repeat(64), 'river']];
+  for (const [key, nickname] of existing) {
+    seed.run(key[0], nickname, createHash('sha256').update(key).digest('hex'));
+  }
+  old.close();
+  const server = createLeague({ filename }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(async () => {
+    await new Promise((resolve) => server.close(resolve));
+    await rm(route, { recursive: true });
+  });
+  const api = 'http://127.0.0.1:' + server.address().port + '/api/';
+  const post = (path, body, cookie) => fetch(api + path, {
+    method: 'POST', body: JSON.stringify(body),
+    headers: { 'Content-Type': 'application/json', ...(cookie ? { Cookie: cookie } : {}) },
+  });
+  const cookies = [];
+  for (const [key, nickname] of existing) {
+    const login = await post('login', { key });
+    assert.equal(login.status, 200);
+    const cookie = login.headers.get('set-cookie').split(';')[0];
+    cookies.push(cookie);
+    const result = await fetch(api + 'state', { headers: { Cookie: cookie } }).then((r) => r.json());
+    assert.deepEqual(result.player, { nickname, publicLeague: true });
+  }
+  assert.equal((await post('register', { nickname: 'RIVER' })).status, 409);
+  assert.equal((await post('account/delete', {}, cookies[0])).status, 200);
+  assert.equal((await post('register', { nickname: 'RIVER' })).status, 409);
+  assert.equal((await post('account/delete', {}, cookies[1])).status, 200);
+  assert.equal((await post('register', { nickname: 'RIVER' })).status, 201);
 });
 
 test('two browser sessions share a friend league and can opt in to the global board', async (t) => {

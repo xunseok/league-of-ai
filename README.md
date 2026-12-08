@@ -94,12 +94,14 @@ In Windows PowerShell: `$env:LEAGUE_DESKTOP_LOCAL='http://127.0.0.1:4173/'; npm 
 
 ## 순위와 데이터 · Scoring and data
 
+- 새 프로필은 이미 사용 중인 별명을 쓸 수 없습니다. 대소문자, 앞뒤 공백과 연속 공백만 다른 별명도 같은 이름으로 처리합니다.
 - 순위는 UTC 월요일부터 일요일까지의 토큰 합계로 계산합니다. 전체 순위와 AI별 순위를 볼 수 있습니다.
 - 기기별 재전송은 직전 합계를 교체합니다. 프롬프트, 코드, 응답과 로그 경로는 전송하지 않습니다. 서로 다른 기기 키로 같은 로그를 동기화하면 같은 기록을 두 번 셀 수 있습니다.
 - 전체 리그 공개는 선택 사항입니다. 친구 리그 멤버에게는 닉네임과 합계가 보여요. 기기를 해제하면 그 기기에서 전송한 기록이 삭제됩니다.
 - 앱에서 연결만 끊으면 기기 키의 로컬 사본만 제거합니다. 서버에서 키를 폐기하고 기록을 지우려면 웹의 **기기 해제**를 사용하세요.
 
 - Standings use weekly token totals in UTC, Monday through Sunday. View combined or per-tool standings.
+- New profiles cannot use a nickname that is already taken. Capitalization, leading or trailing spaces, and repeated spaces do not make it distinct.
 - Each new snapshot replaces the previous device total. Prompts, code, responses, and log paths stay on device. Syncing the same logs under multiple device keys may double count.
 - Global sharing is opt-in. Friend-league members can see nicknames and totals. Disconnecting a device deletes the totals it uploaded.
 - Unlinking in the desktop app removes just its locally stored key. Use the website's device removal to revoke the key and erase the device's uploaded totals.

@@ -38,6 +38,40 @@ function label(value, max) {
   return clean;
 }
 
+function nicknameKey(nickname) {
+  return nickname.normalize('NFKC').trim().replace(/ +/g, ' ').toLowerCase().normalize('NFKC');
+}
+
+function enforceNicknameUniqueness(db) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    if (!db.prepare('PRAGMA table_info(players)').all().some(({ name }) => name === 'nickname_key')) {
+      db.exec('ALTER TABLE players ADD COLUMN nickname_key TEXT');
+    }
+    // Preserve existing names, including any duplicates on older self-hosted databases.
+    // Resuming after an old-version rollback also fills keys for any profiles it added.
+    const fill = db.prepare('UPDATE players SET nickname_key = ? WHERE id = ?');
+    for (const { id, nickname } of db.prepare('SELECT id, nickname FROM players WHERE nickname_key IS NULL').all()) {
+      fill.run(nicknameKey(nickname), id);
+    }
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS players_nickname_key ON players(nickname_key);
+      CREATE TRIGGER IF NOT EXISTS players_no_duplicate_nickname
+      BEFORE INSERT ON players
+      WHEN NEW.nickname_key IS NOT NULL AND EXISTS (
+        SELECT 1 FROM players WHERE nickname_key = NEW.nickname_key
+      )
+      BEGIN
+        SELECT RAISE(ABORT, 'nicknameTaken');
+      END;
+      COMMIT;
+    `);
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
 async function payload(request) {
   if (request.headers['content-type']?.split(';')[0] !== 'application/json') {
     throw problem(415, 'invalidRequest');
@@ -98,6 +132,7 @@ export function createLeague({ filename = ':memory:', clock = () => new Date(), 
     );
     CREATE INDEX IF NOT EXISTS token_snapshots_week ON token_snapshots(week, provider);
   `);
+  enforceNicknameUniqueness(db);
 
   const cookie = (secret) => `league_session=${secret}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${secret ? 2592000 : 0}${secureCookies ? '; Secure' : ''}`;
   const playerFor = (secret) => sessionPattern.test(secret ?? '')
@@ -292,7 +327,13 @@ export function createLeague({ filename = ':memory:', clock = () => new Date(), 
         if (player) throw problem(409, 'alreadySignedIn');
         const nickname = label(data.nickname, 24);
         const secret = randomBytes(32).toString('hex');
-        db.prepare('INSERT INTO players (id, nickname, secret_hash) VALUES (?, ?, ?)').run(randomUUID(), nickname, digest(secret));
+        try {
+          db.prepare('INSERT INTO players (id, nickname, secret_hash, nickname_key) VALUES (?, ?, ?, ?)')
+            .run(randomUUID(), nickname, digest(secret), nicknameKey(nickname));
+        } catch (error) {
+          if (error.message === 'nicknameTaken') throw problem(409, 'nicknameTaken');
+          throw error;
+        }
         response.setHeader('Set-Cookie', cookie(secret));
         return send(201, { recoveryKey: secret });
       }
