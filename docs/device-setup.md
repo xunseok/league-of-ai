@@ -6,6 +6,24 @@
 
 **Codex, Claude Code, Gemini CLI 또는 OpenCode를 쓰는 컴퓨터**에서 설정하세요. 데스크톱 앱에서는 Node.js를 따로 설치할 필요가 없고, 터미널 수집기에는 Node.js 24 이상이 필요합니다.
 
+### 0. 앱 다운로드와 설치
+
+[GitHub Releases](https://github.com/xunseok/league-of-ai/releases)에서 최신 테스트 릴리스를 열고 **Assets**에서 아래 파일을 고릅니다. 비공개 저장소라 GitHub 로그인과 저장소 접근 권한이 필요합니다. **Source code** 파일은 설치용이 아닙니다.
+
+| 내 컴퓨터 | 받을 파일 이름 끝부분 |
+| --- | --- |
+| Mac, Apple M 시리즈 | `macOS-arm64.zip` |
+| Mac, Intel | `macOS-x64.zip` |
+| Windows, Intel·AMD x64 | `Windows-x64.zip` |
+| Linux, Intel·AMD x86_64 | `Linux-x64.tar.gz` |
+| Linux, ARM64/aarch64 | `Linux-arm64.tar.gz` |
+
+1. **Mac:** 압축을 풀고 `League of AI.app`을 **응용 프로그램**으로 옮겨 엽니다. 실행하면 메뉴바에 아이콘이 생깁니다.
+2. **Windows:** ZIP을 **전부 압축 해제**하고 폴더 안의 `League of AI.exe`를 실행합니다. 실행 파일만 다른 폴더로 옮기지 마세요. 시계 옆에 아이콘이 없으면 숨겨진 아이콘을 확인합니다.
+3. **Linux:** `.tar.gz`를 풀고 압축이 풀린 폴더에서 `./league-of-ai`를 실행합니다. 트레이가 없는 환경에서도 앱 창에서 연결할 수 있습니다.
+
+Mac은 Apple 공증 전이고 Windows는 배포 서명 전인 테스트 빌드입니다. OS에서 실행이 차단되면 보안 설정을 끄지 말고 아래의 터미널 수집기를 사용하세요. `SHA256SUMS.txt`는 파일 무결성 확인용입니다.
+
 ### 1. 계정과 기기 연결 키 만들기
 
 1. [리그오브 에이아이](https://league.tokenfuel.app/)를 열고 **연결 및 설정**을 누릅니다.
@@ -52,6 +70,16 @@ node .\collector.mjs https://league.tokenfuel.app
 ## English
 
 Set up each computer where you **use Codex, Claude Code, Gemini CLI, or OpenCode**. The desktop app bundles its runtime. The command-line collector requires Node.js 24 or later.
+
+### 0. Download and install
+
+Open the latest preview under [GitHub Releases](https://github.com/xunseok/league-of-ai/releases) and download from **Assets**, not **Source code**. Sign in with an account that has access to the private repository.
+
+- **Mac:** Pick `macOS-arm64.zip` for Apple silicon or `macOS-x64.zip` for Intel. Extract the ZIP, move `League of AI.app` to **Applications**, and open it.
+- **Windows:** Pick `Windows-x64.zip`. Extract the entire folder, then run `League of AI.exe` from it. Check the hidden icons next to the clock if you don't see the app.
+- **Linux:** Pick `Linux-x64.tar.gz` for x86_64 or `Linux-arm64.tar.gz` for aarch64. Extract the archive and run `./league-of-ai` from its folder.
+
+The Mac preview is not notarized, and the Windows preview is not distribution-signed. If your OS blocks it, use the command-line collector below instead of turning off protection. Use `SHA256SUMS.txt` to check the downloads.
 
 ### 1. Create a profile and a device key
 

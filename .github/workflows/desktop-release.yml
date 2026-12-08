@@ -1,0 +1,88 @@
+name: Publish desktop preview
+
+on:
+  push:
+    tags: ['desktop-v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.repository == 'xunseok/league-of-ai'
+    runs-on: macos-15
+    timeout-minutes: 12
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Test the tagged version
+        run: |
+          set -eu
+          test "$GITHUB_REF_NAME" = "desktop-v$(node -p 'require("./package.json").version')"
+          npm ci --ignore-scripts --no-fund --no-audit
+          npm test
+      - name: Package and check five platforms
+        run: |
+          set -eu
+          tag="$(node -p '"v" + require("./package.json").version')"
+          export LEAGUE_DESKTOP_OUT="$RUNNER_TEMP/league-desktop"
+          assets="$RUNNER_TEMP/league-downloads"
+          mkdir -p "$assets"
+          for arch in arm64 x64; do
+            npm run desktop:package -- darwin "$arch"
+            app="$LEAGUE_DESKTOP_OUT/League of AI-darwin-$arch/League of AI.app"
+            codesign --verify --deep --strict "$app"
+            ditto -c -k --keepParent "$app" "$assets/League-of-AI-$tag-macOS-$arch.zip"
+            mkdir -p "$RUNNER_TEMP/roundtrip-$arch"
+            ditto -x -k "$assets/League-of-AI-$tag-macOS-$arch.zip" "$RUNNER_TEMP/roundtrip-$arch"
+            codesign --verify --deep --strict "$RUNNER_TEMP/roundtrip-$arch/League of AI.app"
+            npm run desktop:package -- linux "$arch"
+            tar -czf "$assets/League-of-AI-$tag-Linux-$arch.tar.gz" -C "$LEAGUE_DESKTOP_OUT" "League of AI-linux-$arch"
+            tar -tzf "$assets/League-of-AI-$tag-Linux-$arch.tar.gz" > /dev/null
+          done
+          npm run desktop:package -- win32 x64
+          ditto -c -k --keepParent "$LEAGUE_DESKTOP_OUT/League of AI-win32-x64" "$assets/League-of-AI-$tag-Windows-x64.zip"
+          unzip -tq "$assets/League-of-AI-$tag-Windows-x64.zip"
+          cd "$assets"
+          shasum -a 256 League-of-AI-* > SHA256SUMS.txt
+          shasum -a 256 -c SHA256SUMS.txt
+      - name: Publish and verify release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          tag="$(node -p '"v" + require("./package.json").version')"
+          assets="$RUNNER_TEMP/league-downloads"
+          # gh uploads every attachment to a draft before publishing the release.
+          gh release create "$tag" "$assets"/League-of-AI-* "$assets/SHA256SUMS.txt" \
+            --target "$GITHUB_SHA" --prerelease --title "League of AI $tag — Desktop Preview" \
+            --notes-file docs/device-setup.md
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" | node --input-type=module -e '
+            import assert from "node:assert/strict";
+            import { readFileSync, readdirSync, statSync } from "node:fs";
+            import { join } from "node:path";
+            const dir = process.argv[1];
+            const release = JSON.parse(readFileSync(0, "utf8"));
+            assert.equal(release.draft, false);
+            assert.equal(release.prerelease, true);
+            const files = readdirSync(dir).sort();
+            assert.equal(files.length, 6);
+            assert.deepEqual(release.assets.map(a => a.name).sort(), files);
+            for (const asset of release.assets) {
+              assert.equal(asset.state, "uploaded");
+              assert.equal(asset.size, statSync(join(dir, asset.name)).size);
+            }
+            console.log("Verified release:", release.html_url);
+          ' "$assets"
