@@ -1,6 +1,7 @@
 name: Publish desktop preview
 
 on:
+  workflow_dispatch:
   push:
     tags: ['desktop-v*']
 
@@ -8,12 +9,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: desktop-release-${{ github.ref_name }}
+  group: desktop-release
   cancel-in-progress: false
 
 jobs:
   release:
-    if: github.repository == 'xunseok/league-of-ai'
+    if: github.repository == 'xunseok/league-of-ai' && (github.ref_type == 'tag' || github.ref == 'refs/heads/main')
     runs-on: macos-15
     timeout-minutes: 12
     permissions:
@@ -29,7 +30,11 @@ jobs:
       - name: Test the tagged version
         run: |
           set -eu
-          test "$GITHUB_REF_NAME" = "desktop-v$(node -p 'require("./package.json").version')"
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            test "$GITHUB_REF" = "refs/heads/main"
+          else
+            test "$GITHUB_REF_NAME" = "desktop-v$(node -p 'require("./package.json").version')"
+          fi
           npm ci --ignore-scripts --no-fund --no-audit
           npm test
       - name: Package and check five platforms
