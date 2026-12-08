@@ -1,0 +1,77 @@
+# 리그오브 에이아이 · League of AI
+
+AI를 사용하는 누구나 브라우저에서 참여할 수 있는 주간 리그입니다. 자주 쓰는 서비스의 활동을 기록하고, 전체 리그나 초대 코드로 만든 친구 리그에서 비교하세요.
+
+A weekly browser-based league for everyone who uses AI. Log activity from any AI tool and compare it on a global board or in a friends-only league.
+
+## 실행 · Run
+
+Node.js 24 이상에서 프로젝트 디렉터리 안에서 실행하세요. 별도 패키지 설치 없이 Windows, macOS, Linux에서 실행할 수 있습니다.
+
+Run these commands from this project directory with Node.js 24 or newer. No third-party packages are required on Windows, macOS, or Linux.
+
+```sh
+npm start
+```
+
+브라우저에서 `http://localhost:4173`을 여세요. 테스트는 `npm test`로 실행합니다.
+
+Open `http://localhost:4173` in your browser. Run `npm test` to run the integration checks.
+
+## 서버 배포 · Server deployment
+
+Docker Engine과 Compose가 설치된 Linux 서버에서 사용합니다. 도메인 또는 서브도메인의 DNS를 서버 공인 IP로 연결하고, 서버 방화벽에서 TCP 80과 443을 허용하세요. 앱 포트 4173은 Compose 네트워크 안에서만 사용합니다.
+
+Use a Linux server with Docker Engine and Compose. Point the domain or subdomain at the server's public IP and allow TCP ports 80 and 443 through the firewall. Port 4173 is internal to the Compose network.
+
+1. `.env.example`을 `.env`로 복사하고 `LEAGUE_DOMAIN`에 `https://` 없이 실제 호스트 이름만 입력합니다.
+2. 프로젝트 폴더에서 아래 명령을 실행합니다.
+3. `https://<설정한-호스트-이름>/api/health`에서 `{"ok":true}`를 확인한 뒤 브라우저로 접속합니다. Caddy가 HTTPS 인증서를 발급하고 갱신합니다.
+
+1. Copy `.env.example` to `.env` and set `LEAGUE_DOMAIN` to the actual hostname without `https://`.
+2. Run the commands below from the project directory.
+3. Check that `https://<your-hostname>/api/health` returns `{"ok":true}`. Caddy obtains and renews the HTTPS certificate.
+
+```sh
+docker compose config --quiet
+docker compose up -d --build --wait
+docker compose ps
+```
+
+업데이트할 때 같은 프로젝트 폴더에서 `docker compose up -d --build --wait`를 다시 실행합니다. 계정과 활동은 `league-data` 볼륨에 남습니다. `docker compose down -v`는 데이터를 삭제합니다. 백업은 서버의 SQLite 온라인 백업 기능 또는 앱을 중지한 상태에서의 볼륨 스냅샷을 사용하세요.
+
+For updates, run `docker compose up -d --build --wait` again from the same directory. Accounts and activity persist in the `league-data` volume. `docker compose down -v` deletes those volumes. Back up the database with SQLite's online backup facility or snapshot the volume while the app is stopped.
+
+## 실시간 토큰 연결 · Live token sync
+
+1. 닉네임으로 프로필을 만들고 복구 키를 보관합니다. 다른 브라우저에서도 같은 서버에 접속한 뒤 복구 키로 로그인할 수 있습니다.
+2. 연결 및 설정에서 기기 연결 키를 만든 뒤 AI 도구를 쓰는 컴퓨터에 수집기를 다운로드합니다.
+3. 다운로드한 폴더에서 아래 명령을 실행하고 키를 붙여넣습니다. 컴퓨터마다 별도의 키를 발급합니다.
+4. 전체 리그 공유를 켜거나 친구 리그를 만들고 초대 코드를 전달합니다.
+
+1. Create a nickname and save your recovery key. Use the key to sign in from another browser on the same server.
+2. In Connections & settings, create a device key and download the collector on the computer running the AI tools.
+3. Run this command from the download folder and paste the key when prompted. Create a separate key for each computer.
+4. Enable global sharing or create a friend league and share its invite code.
+
+~~~sh
+node collector.mjs http://127.0.0.1:4173
+~~~
+
+공용 서버에서는 리그의 HTTPS 주소를 사용하세요. 수집기가 실행 중이면 지원되는 Codex와 Claude Code의 로컬 JSONL 로그를 약 15초마다 동기화하고, 웹은 약 5초마다 갱신됩니다. 웹 채팅, 압축 로그 및 다른 AI 서비스의 사용량은 현재 수집 범위 밖입니다.
+
+Use the league's HTTPS origin for a public deployment. While running, the collector syncs supported Codex and Claude Code JSONL logs roughly every 15 seconds, and the web UI refreshes roughly every 5 seconds. Browser chats, compressed logs, and other AI tools are outside the current coverage.
+
+모든 참가자가 같은 서버 주소에 접속해야 순위표를 공유합니다. 기본 서버는 내 컴퓨터에서만 열립니다. 같은 네트워크에서 같이 테스트하려면 서버의 `HOST`를 `0.0.0.0`으로 지정하고 호스트 컴퓨터의 주소와 포트를 공유하세요.
+
+Players share standings when they use the same server address. By default the server is available only on the host computer. For a trusted local-network trial, set `HOST` to `0.0.0.0` and share the host computer’s address and port.
+
+## 순위와 데이터 · Scoring and data
+
+- 순위는 UTC 월요일부터 일요일까지의 토큰 합계로 계산합니다. 전체 순위와 AI별 순위를 볼 수 있습니다.
+- 기기별 재전송은 직전 합계를 교체합니다. 프롬프트, 코드, 응답과 로그 경로는 전송하지 않습니다. 서로 다른 기기 키로 같은 로그를 동기화하면 같은 기록을 두 번 셀 수 있습니다.
+- 전체 리그 공개는 선택 사항입니다. 친구 리그 멤버에게는 닉네임과 합계가 보여요. 기기를 해제하면 그 기기에서 전송한 기록이 삭제됩니다.
+
+- Standings use weekly token totals in UTC, Monday through Sunday. View combined or per-tool standings.
+- Each new snapshot replaces the previous device total. Prompts, code, responses, and log paths stay on device. Syncing the same logs under multiple device keys may double count.
+- Global sharing is opt-in. Friend-league members can see nicknames and totals. Disconnecting a device deletes the totals it uploaded.

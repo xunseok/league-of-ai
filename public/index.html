@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="AI별 토큰 사용량과 주간 순위 · League of AI">
+  <title>리그오브 에이아이 · League of AI</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="shell masthead">
+    <a class="brand" href="/"><span class="logo" aria-hidden="true">⌁</span><span data-text="brand">리그오브 에이아이</span></a>
+    <nav class="toolbar" aria-label="Settings">
+      <button type="button" class="soft" id="language" aria-label="Switch to English">EN</button>
+      <button type="button" class="soft" id="settings" data-text="settings">연결 및 설정</button>
+    </nav>
+  </header>
+  <main class="shell">
+    <header class="heading">
+      <div>
+        <h1 data-text="title">토큰 사용량</h1>
+        <p id="week" class="muted period"></p>
+      </div>
+      <span id="connection" class="subtle"></span>
+    </header>
+    <p id="page-error" class="muted" role="status" hidden></p>
+
+    <section class="glass usage" aria-labelledby="usage-title">
+      <div class="panel-heading">
+        <h2 id="usage-title" data-text="mine">내 사용량</h2>
+        <span id="sync-time" class="muted small"></span>
+      </div>
+      <div class="providers" id="providers"></div>
+      <p class="muted small note" data-text="coverage">기기에 기록된 토큰 기준 · ChatGPT·Claude 웹 사용량 미연결</p>
+    </section>
+
+    <section class="glass league" aria-labelledby="league-title">
+      <div class="panel-heading">
+        <h2 id="league-title" data-text="standings">주간 순위</h2>
+        <select id="room-select" aria-label="리그 선택"></select>
+      </div>
+      <div class="league-tools">
+        <div id="filters" class="segments" role="group" aria-label="AI 선택"></div>
+        <div id="personal-rank" class="personal-rank"></div>
+      </div>
+      <div id="board"></div>
+    </section>
+  </main>
+
+  <dialog id="settings-dialog" aria-labelledby="settings-title">
+    <div class="panel-heading">
+      <h2 id="settings-title" data-text="settings">연결 및 설정</h2>
+      <form method="dialog"><button class="soft" data-text="close">닫기</button></form>
+    </div>
+    <p id="notice" class="notice muted" role="status" hidden></p>
+    <section id="welcome">
+      <form id="register">
+        <label><span data-text="nickname">닉네임</span><input name="nickname" maxlength="24" autocomplete="nickname" required></label>
+        <button class="primary" data-text="createProfile">프로필 만들기</button>
+      </form>
+      <details>
+        <summary data-text="existing">기존 프로필로 로그인</summary>
+        <form id="login">
+          <label><span data-text="recoveryKey">복구 키</span><input name="key" required maxlength="64" autocomplete="off" spellcheck="false" type="password"></label>
+          <button class="soft" data-text="signIn">로그인</button>
+        </form>
+      </details>
+    </section>
+    <section id="recovery" hidden>
+      <label><span data-text="recoveryKey">복구 키</span><input id="recovery-key" readonly autocomplete="off" spellcheck="false"></label>
+      <p class="muted small" data-text="recoveryNote">다른 브라우저에서 로그인하려면 이 키가 필요해요. 지금 저장해 두세요.</p>
+    </section>
+    <div id="member-settings" hidden>
+      <section>
+        <h3 data-text="devices">기기 연결</h3>
+        <p class="muted small" data-text="deviceNote">Codex와 Claude Code를 사용하는 컴퓨터마다 수집기를 실행하세요. 토큰 합계만 동기화됩니다.</p>
+        <form class="inline-form" id="add-device">
+          <label><span data-text="deviceName">기기 이름</span><input name="name" maxlength="32" placeholder="Mac mini" required></label>
+          <button class="primary" data-text="makeKey">연결 키 만들기</button>
+        </form>
+        <div id="device-key-panel" hidden>
+          <label><span data-text="deviceKey">기기 연결 키</span><input id="device-key" readonly autocomplete="off" spellcheck="false"></label>
+          <p class="muted small" data-text="collectorNote">Node.js 24 이상에서 수집기를 내려받고, 다운로드한 폴더의 터미널에서 아래 명령을 실행한 뒤 키를 붙여넣으세요.</p>
+          <code class="command" id="collector-command"></code>
+          <a class="soft download" href="/collector.mjs" download="collector.mjs" data-text="download">수집기 다운로드</a>
+        </div>
+        <ul id="device-list"></ul>
+      </section>
+      <section>
+        <h3 data-text="leagues">리그</h3>
+        <label class="check"><input type="checkbox" id="public-toggle"><span data-text="publicToggle">전체 리그에 내 순위 공개</span></label>
+        <form class="inline-form" id="create-room">
+          <label><span data-text="roomName">친구 리그 이름</span><input name="name" maxlength="32" required></label>
+          <button class="soft" data-text="create">만들기</button>
+        </form>
+        <form class="inline-form" id="join-room">
+          <label><span data-text="invite">초대 코드</span><input name="code" maxlength="16" autocomplete="off" spellcheck="false" required></label>
+          <button class="soft" data-text="join">참여</button>
+        </form>
+        <div id="room-info" class="inline" hidden>
+          <span data-text="invite">초대 코드</span><code id="invite-value"></code>
+          <button class="soft" id="leave-room" type="button" data-text="leave">나가기</button>
+        </div>
+      </section>
+      <section class="inline">
+        <span id="profile-name"></span>
+        <button class="soft" id="logout" type="button" data-text="logOut">로그아웃</button>
+        <button class="soft danger" id="delete-account" type="button" data-text="deleteProfile">프로필 삭제</button>
+      </section>
+    </div>
+  </dialog>
+</body>
+</html>
