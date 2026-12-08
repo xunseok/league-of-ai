@@ -26,7 +26,7 @@
     </header>
     <p id="page-error" class="muted" role="status" hidden></p>
 
-    <section class="glass usage" aria-labelledby="usage-title">
+    <section id="usage-panel" class="glass usage" aria-labelledby="usage-title">
       <div class="panel-heading">
         <h2 id="usage-title" data-text="mine">내 사용량</h2>
         <span id="sync-time" class="muted small"></span>
@@ -38,7 +38,11 @@
     <section class="glass league" aria-labelledby="league-title">
       <div class="panel-heading">
         <h2 id="league-title" data-text="standings">주간 순위</h2>
-        <select id="room-select" aria-label="리그 선택"></select>
+        <div class="inline">
+          <a class="soft download" href="/" id="home-link" data-text="home" hidden>홈</a>
+          <a class="soft download" href="/?ai=codex" id="browse-link" data-text="allBoards">AI별 리그 보기</a>
+          <select id="room-select" aria-label="리그 선택"></select>
+        </div>
       </div>
       <div class="league-tools">
         <div id="filters" class="segments" role="group" aria-label="AI 선택"></div>
@@ -72,6 +76,18 @@
       <p class="muted small" data-text="recoveryNote">다른 브라우저에서 로그인하려면 이 키가 필요해요. 지금 저장해 두세요.</p>
     </section>
     <div id="member-settings" hidden>
+      <section>
+        <h3 data-text="picks">대표 AI</h3>
+        <p class="muted small" data-text="preferencesNote"></p>
+        <form id="display-settings">
+          <div class="preference-pair">
+            <label><span data-text="first">첫 번째 AI</span><select id="first-ai" name="firstAI" required></select></label>
+            <label><span data-text="second">두 번째 AI</span><select id="second-ai" name="secondAI" required></select></label>
+          </div>
+          <label><span data-text="homeBoard">홈에 표시할 리그</span><select id="home-ai" name="home" required></select></label>
+          <button class="primary" data-text="save">저장</button>
+        </form>
+      </section>
       <section>
         <h3 data-text="devices">기기 연결</h3>
         <p class="muted small" data-text="deviceNote">Codex와 Claude Code를 사용하는 컴퓨터마다 수집기를 실행하세요. 토큰 합계만 동기화됩니다.</p>

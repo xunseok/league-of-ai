@@ -1,0 +1,38 @@
+:root {
+  color-scheme: light dark;
+  --ink: light-dark(#1b2630, #edf3f8);
+  --muted: light-dark(#495561, #b4bfca);
+  --edge: light-dark(#52627032, #dfebf334);
+  --card: light-dark(#ffffffab, #b9cce81c);
+  --accent: light-dark(#1c5d45, #9ce7bd);
+  color: var(--ink);
+  font: 13px/1.35 -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Malgun Gothic', sans-serif;
+  background: light-dark(#edf2f7de, #17232eef);
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; padding: 16px; }
+h1, p { margin: 0; }
+h1 { font-size: 20px; letter-spacing: -.035em; }
+header, footer, .actions, .summary, .tool { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+header { align-items: start; }
+main { min-height: 197px; display: grid; align-content: start; padding-block: 14px 10px; }
+form, #cards { display: grid; gap: 8px; }
+footer { border-top: 1px solid var(--edge); padding-top: 10px; flex-wrap: wrap; }
+footer label { display: flex; align-items: center; gap: 4px; }
+#status, #scope, .note, form p { color: var(--muted); }
+#scope { margin-bottom: 7px; }
+#status { min-height: 18px; }
+button, input { color: inherit; font: inherit; border: 1px solid var(--edge); border-radius: 8px; background: var(--card); padding: 5px 8px; }
+button { cursor: pointer; }
+button:disabled { cursor: wait; opacity: .6; }
+button:hover:not(:disabled) { border-color: var(--accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.icon { font-size: 17px; padding: 0 7px 2px; }
+.primary { color: var(--accent); font-weight: 700; }
+.card { width: 100%; border-radius: 12px; padding: 9px 11px; text-align: start; }
+.card strong { display: block; font-size: 15px; font-variant-numeric: tabular-nums; }
+.card .rank { color: var(--accent); text-align: end; font-size: 12px; }
+.glyph { color: var(--accent); font-family: ui-monospace, monospace; }
+.tool { justify-content: start; font-weight: 650; }
+#error { color: light-dark(#a1232b, #ffb6bc); padding-top: 7px; }

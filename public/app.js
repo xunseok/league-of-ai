@@ -1,10 +1,12 @@
+import { defaultPreferences, isProvider, providers as sources } from './providers.mjs';
+
 const ko = {
   brand: '리그오브 에이아이', title: '토큰 사용량', mine: '내 사용량', standings: '주간 순위',
-  coverage: '기기에 기록된 토큰 기준 · ChatGPT·Claude 웹 사용량 미연결',
+  coverage: '지원되는 도구에 기록된 토큰 기준 · 브라우저 채팅은 집계하지 않아요.',
   settings: '연결 및 설정', close: '닫기', nickname: '닉네임', createProfile: '프로필 만들기',
   existing: '기존 프로필로 로그인', recoveryKey: '복구 키', signIn: '로그인',
   recoveryNote: '다른 브라우저에서 로그인하려면 이 키가 필요해요. 지금 저장해 두세요.',
-  devices: '기기 연결', deviceNote: 'Codex와 Claude Code를 사용하는 컴퓨터마다 수집기를 실행하세요. 토큰 합계만 동기화됩니다.',
+  devices: '기기 연결', deviceNote: 'Mac 메뉴바 또는 Windows 작업 표시줄 앱에 기기 연결 키를 입력하세요. 토큰 합계만 동기화됩니다.',
   deviceName: '기기 이름', makeKey: '연결 키 만들기', deviceKey: '기기 연결 키', download: '수집기 다운로드',
   collectorNote: 'Node.js 24 이상에서 수집기를 내려받고, 다운로드한 폴더의 터미널에서 아래 명령을 실행한 뒤 키를 붙여넣으세요.',
   leagues: '리그', publicToggle: '전체 리그에 내 순위 공개', roomName: '친구 리그 이름', create: '만들기',
@@ -19,14 +21,18 @@ const ko = {
   roomMissing: '리그 또는 초대 코드를 확인하세요.', deviceLimit: '연결할 수 있는 기기 수에 도달했어요.',
   generic: '연결을 확인하고 다시 시도하세요.', retry: '서버 연결이 끊겼어요. 표시된 값은 마지막 기록이에요.',
   loading: '불러오는 중…', storageHint: '받은 토큰 합계는 기기별로 합산돼요.',
+  allBoards: 'AI별 리그 보기', home: '홈', homeBoard: '홈에 표시할 리그', picks: '대표 AI',
+  first: '첫 번째 AI', second: '두 번째 AI', save: '저장', saved: '대표 AI와 홈 리그를 저장했어요.',
+  invalidPreferences: '서로 다른 AI 두 개를 선택하세요.', preferencesNote: '대표 AI 두 개는 홈과 데스크톱에서 함께 보여요. 다른 AI 사용량도 계속 집계돼요.',
+  desktopGuide: 'Mac · Windows 연결 방법', noRank: '순위 없음',
 };
 const en = {
   brand: 'League of AI', title: 'Token usage', mine: 'My usage', standings: 'Weekly standings',
-  coverage: 'Tokens reported by local devices · ChatGPT and Claude web usage are not connected',
+  coverage: 'Counts come from supported local tools. Browser chats aren’t counted.',
   settings: 'Connections & settings', close: 'Done', nickname: 'Nickname', createProfile: 'Create profile',
   existing: 'Sign in to an existing profile', recoveryKey: 'Recovery key', signIn: 'Sign in',
   recoveryNote: 'Save this key now. You’ll need it to sign in from another browser.',
-  devices: 'Device connections', deviceNote: 'Run the collector on each computer where you use Codex or Claude Code. Only token totals sync.',
+  devices: 'Device connections', deviceNote: 'Enter a device key in the Mac menu bar or Windows tray app. Only token totals sync.',
   deviceName: 'Device name', makeKey: 'Create device key', deviceKey: 'Device key', download: 'Download collector',
   collectorNote: 'With Node.js 24 or newer, download the collector, run this command in its folder, and paste the key when prompted.',
   leagues: 'Leagues', publicToggle: 'Show my rank in the global league', roomName: 'Friend league name', create: 'Create',
@@ -41,11 +47,11 @@ const en = {
   roomMissing: 'Check the league or invite code.', deviceLimit: 'You’ve reached the connected device limit.',
   generic: 'Check your connection and try again.', retry: 'Connection lost. Showing the last received data.',
   loading: 'Loading…', storageHint: 'Token totals are added across devices.',
+  allBoards: 'Browse AI leagues', home: 'Home', homeBoard: 'League shown on Home', picks: 'Pinned AI tools',
+  first: 'First AI', second: 'Second AI', save: 'Save', saved: 'Your pinned AI tools and Home league are saved.',
+  invalidPreferences: 'Choose two different AI tools.', preferencesNote: 'Your two picks appear on Home and desktop. Other supported tools still sync.',
+  desktopGuide: 'Mac and Windows setup', noRank: 'Unranked',
 };
-const sources = [
-  { id: 'codex', name: 'Codex', glyph: '›_' },
-  { id: 'claude-code', name: 'Claude Code', glyph: '✳' },
-];
 const $ = (id) => document.getElementById(id);
 const node = (tag, text, cls) => {
   const element = document.createElement(tag);
@@ -56,8 +62,17 @@ const node = (tag, text, cls) => {
 let lang = localStorage.getItem('league-language') === 'en' ? 'en' : 'ko';
 let state;
 let room = '';
-let provider = 'all';
+const route = () => {
+  const params = new URLSearchParams(location.search);
+  const id = params.get('ai');
+  return { browsing: params.has('ai'), provider: isProvider(id) ? id : 'codex' };
+};
+let { browsing, provider } = route();
+const selectedBoard = () => browsing ? provider : 'home';
+const boardKey = () => room + ':' + selectedBoard();
+const boardName = (id) => sources.find((source) => source.id === id)?.name ?? t('global');
 let displayedBoard = '';
+let usageKey;
 let busy = false;
 let request = 0;
 let offline = false;
@@ -77,8 +92,18 @@ async function api(path, body) {
 
 function renderUsage() {
   const totals = new Map(state?.totals.map((entry) => [entry.provider, entry]) ?? []);
-  $('providers').replaceChildren(...sources.map((source) => {
-    const card = node('div', null, 'provider');
+  const selected = state?.preferences.pinned ?? defaultPreferences.pinned;
+  const fresh = (entry) => !offline && Date.now() - Date.parse(entry.updatedAt) < 60_000;
+  const nextKey = JSON.stringify([lang, selected.map((id) => [id, totals.get(id), state?.ranks[id], totals.has(id) && fresh(totals.get(id))]), !!state, !!state?.devices.length, state?.player?.publicLeague, room]);
+  if (usageKey !== nextKey) $('providers').replaceChildren(...selected.map((id) => {
+    const source = sources.find((tool) => tool.id === id);
+    const card = node('a', null, 'provider');
+    card.href = '/?ai=' + id;
+    card.onclick = (event) => {
+      if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      navigate(id);
+    };
     const title = node('div', null, 'provider-name');
     const icon = node('span', source.glyph, 'provider-icon');
     icon.setAttribute('aria-hidden', 'true');
@@ -88,11 +113,14 @@ function renderUsage() {
     if (entry) amount.append(node('small', t('tokens')));
     else amount.classList.add('waiting');
     card.append(title, amount);
-    if (entry && (offline || Date.now() - Date.parse(entry.updatedAt) >= 60_000)) {
-      card.append(node('span', t('updated') + ' ' + time(entry.updatedAt), 'muted small'));
-    }
+    const rank = state?.ranks[id];
+    const meta = node('div', null, 'provider-meta small');
+    meta.append(node('strong', rank == null ? t(state?.player && !room && !state.player.publicLeague ? 'private' : 'noRank') : t('myRank') + ' #' + number(rank)));
+    if (entry && !fresh(entry)) meta.append(node('span', t('updated') + ' ' + time(entry.updatedAt), 'muted'));
+    card.append(meta);
     return card;
   }));
+  usageKey = nextKey;
   const last = [...totals.values()].reduce((latest, entry) => entry.updatedAt > latest ? entry.updatedAt : latest, '');
   $('sync-time').textContent = last ? t('updated') + ' ' + time(last) : '';
   $('connection').textContent = !state ? '' : !state.player ? t('signedOut') : !state.devices.length ? t('disabled') :
@@ -102,7 +130,7 @@ function renderUsage() {
 function renderBoard() {
   const rank = $('personal-rank');
   rank.replaceChildren();
-  if (displayedBoard !== room + ':' + provider) {
+  if (displayedBoard !== boardKey()) {
     $('board').replaceChildren(node('p', t(offline ? 'generic' : 'loading'), 'empty'));
     return;
   }
@@ -134,22 +162,16 @@ function renderBoard() {
 function renderFilters() {
   const group = $('filters');
   if (!group.children.length) {
-    for (const entry of [{ id: 'all', name: '' }, ...sources]) {
+    for (const entry of sources) {
       const button = node('button', entry.name, 'segment');
       button.type = 'button';
       button.dataset.source = entry.id;
-      button.onclick = () => {
-        if (provider === entry.id) return;
-        provider = entry.id;
-        renderFilters();
-        renderBoard();
-        void refresh();
-      };
+      button.onclick = () => { if (provider !== entry.id) navigate(entry.id); };
       group.append(button);
     }
   }
-  group.firstElementChild.textContent = t('all');
-  for (const button of group.children) button.setAttribute('aria-pressed', String(button.dataset.source === provider));
+  group.hidden = !browsing;
+  for (const button of group.children) button.setAttribute('aria-pressed', String(browsing && button.dataset.source === provider));
 }
 
 function renderSettings() {
@@ -157,6 +179,13 @@ function renderSettings() {
   $('member-settings').hidden = !state?.player;
   $('public-toggle').checked = !!state?.player?.publicLeague;
   $('profile-name').textContent = state?.player?.nickname ?? '';
+  const prefs = state?.preferences ?? defaultPreferences;
+  for (const [id, value] of [['first-ai', prefs.pinned[0]], ['second-ai', prefs.pinned[1]], ['home-ai', prefs.home]]) {
+    const select = $(id);
+    select.replaceChildren(...(id === 'home-ai' ? [new Option(t('global'), 'all')] : []),
+      ...sources.map((tool) => new Option(tool.name, tool.id)));
+    select.value = value;
+  }
   const active = state?.rooms.find((item) => item.code === room);
   $('room-info').hidden = !active;
   $('invite-value').textContent = active?.code ?? '';
@@ -186,6 +215,11 @@ function render() {
     $('room-select').replaceChildren(...options);
   }
   $('room-select').value = room;
+  $('home-link').hidden = !browsing;
+  $('browse-link').hidden = browsing;
+  $('usage-panel').hidden = browsing;
+  const activeBoard = browsing ? provider : (state?.preferences.home ?? defaultPreferences.home);
+  $('league-title').textContent = boardName(activeBoard) + ' · ' + t('standings');
   const week = state?.week;
   if (week) {
     const end = new Date(week.end + 'T00:00:00Z');
@@ -204,13 +238,13 @@ function render() {
 
 async function refresh({ settings = false } = {}) {
   const id = ++request;
-  const params = new URLSearchParams({ provider });
+  const params = new URLSearchParams({ provider: selectedBoard() });
   if (room) params.set('room', room);
   try {
     const result = await api('tokens?' + params);
     if (id !== request) return;
     state = result;
-    displayedBoard = room + ':' + provider;
+    displayedBoard = boardKey();
     offline = false;
     if (settings) renderSettings();
   } catch (error) {
@@ -257,6 +291,15 @@ bind('add-device', async (values) => {
   $('device-key').value = key;
   $('device-key-panel').hidden = false;
 });
+// Saving preferences must not reset the selects after the API response.
+$('display-settings').onsubmit = (event) => {
+  event.preventDefault();
+  const { firstAI, secondAI, home } = Object.fromEntries(new FormData(event.currentTarget));
+  void act(event.submitter, async () => {
+    await api('preferences', { pinned: [firstAI, secondAI], home });
+    notice = 'saved';
+  });
+};
 for (const name of ['create', 'join']) bind(name + '-room', async (values) => { ({ code: room } = await api('rooms/' + name, values)); });
 $('public-toggle').onchange = (event) => {
   if (busy) { event.currentTarget.checked = !!state?.player?.publicLeague; return; }
@@ -274,6 +317,25 @@ $('language').onclick = () => {
   render();
 };
 $('settings').onclick = () => { renderSettings(); $('settings-dialog').showModal(); };
+function applyRoute() {
+  ({ browsing, provider } = route());
+  render();
+  void refresh();
+}
+function navigate(id) {
+  history.pushState(null, '', id ? '/?ai=' + id : '/');
+  applyRoute();
+}
+$('home-link').onclick = (event) => {
+  if (!event.button && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) { event.preventDefault(); navigate(null); }
+};
+$('browse-link').onclick = (event) => {
+  if (!event.button && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+    event.preventDefault();
+    navigate(state?.preferences.pinned[0] ?? defaultPreferences.pinned[0]);
+  }
+};
+window.addEventListener('popstate', applyRoute);
 $('collector-command').textContent = 'node collector.mjs ' + location.origin;
 for (const id of ['recovery-key', 'device-key']) $(id).onclick = (event) => event.currentTarget.select();
 function clearKeys() {

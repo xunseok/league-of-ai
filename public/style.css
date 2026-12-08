@@ -39,6 +39,11 @@ h3 { font-size: 1rem; }
 .panel-heading, .league-tools { display: flex; align-items: center; justify-content: space-between; gap: .65rem; flex-wrap: wrap; }
 .providers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .7rem; margin-top: .85rem; }
 .provider { min-width: 0; display: grid; gap: .6rem; padding: .95rem 1rem; background: var(--soft); border: 1px solid var(--line); border-radius: 1rem; }
+.provider { text-decoration: none; color: inherit; }
+.provider:hover { border-color: var(--accent); }
+.provider-meta { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .25rem; }
+.provider-meta strong { color: var(--accent); }
+.preference-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .55rem; }
 .provider-name { display: flex; align-items: center; gap: .55rem; font-weight: 630; }
 .provider-icon { width: 2rem; height: 2rem; border-radius: .65rem; color: var(--accent); background: var(--accent-soft); font: 700 .9rem/1 ui-monospace, monospace; }
 .provider-amount { font-size: clamp(1.35rem, 4vw, 2.1rem); line-height: 1.14; font-weight: 700; letter-spacing: -.045em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }

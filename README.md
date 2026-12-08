@@ -1,8 +1,8 @@
 # 리그오브 에이아이 · League of AI
 
-AI를 사용하는 누구나 브라우저에서 참여할 수 있는 주간 리그입니다. 자주 쓰는 서비스의 활동을 기록하고, 전체 리그나 초대 코드로 만든 친구 리그에서 비교하세요.
+지원되는 AI 개발 도구의 주간 토큰 사용량을 자동 집계하는 리그입니다. 대표 AI 두 개와 홈 리그 하나를 고르고, 전체·AI별·친구 리그에서 순위를 확인하세요.
 
-A weekly browser-based league for everyone who uses AI. Log activity from any AI tool and compare it on a global board or in a friends-only league.
+A weekly token league for supported AI coding tools. Pin two tools and pick one Home league. Compare ranks globally, by tool, or in a friends-only league.
 
 ## 실행 · Run
 
@@ -62,20 +62,44 @@ For the hosted league, follow the [device setup guide](docs/device-setup.md).
 node collector.mjs http://127.0.0.1:4173
 ~~~
 
-공용 서버에서는 리그의 HTTPS 주소를 사용하세요. 수집기가 실행 중이면 지원되는 Codex와 Claude Code의 로컬 JSONL 로그를 약 15초마다 동기화하고, 웹은 약 5초마다 갱신됩니다. 웹 채팅, 압축 로그 및 다른 AI 서비스의 사용량은 현재 수집 범위 밖입니다.
+공용 서버에서는 리그의 HTTPS 주소를 사용하세요. Codex·Claude Code 로컬 JSONL, Gemini CLI 세션 JSON/JSONL, OpenCode의 호환 SQLite 완료 단계에 기록된 토큰을 약 15초마다 동기화합니다. 웹은 약 5초마다 갱신됩니다. 브라우저 채팅, 압축 로그, WSL 내부 로그(Windows 트레이 앱 기준)는 자동 수집하지 않습니다.
 
-Use the league's HTTPS origin for a public deployment. While running, the collector syncs supported Codex and Claude Code JSONL logs roughly every 15 seconds, and the web UI refreshes roughly every 5 seconds. Browser chats, compressed logs, and other AI tools are outside the current coverage.
+Use the league's HTTPS origin for a public deployment. The collector syncs supported Codex and Claude Code JSONL logs, Gemini CLI JSON/JSONL sessions, and OpenCode's compatible SQLite step records about every 15 seconds. The web UI refreshes roughly every 5 seconds. Browser chats, compressed logs and WSL logs (from the Windows tray app) aren't collected automatically.
 
 모든 참가자가 같은 서버 주소에 접속해야 순위표를 공유합니다. 기본 서버는 내 컴퓨터에서만 열립니다. 같은 네트워크에서 같이 테스트하려면 서버의 `HOST`를 `0.0.0.0`으로 지정하고 호스트 컴퓨터의 주소와 포트를 공유하세요.
 
 Players share standings when they use the same server address. By default the server is available only on the host computer. For a trusted local-network trial, set `HOST` to `0.0.0.0` and share the host computer’s address and port.
+
+## 메뉴바 · Windows 알림 영역 · Desktop tray
+
+Mac 메뉴바나 Windows 작업 표시줄의 알림 영역에서 대표 AI 두 개의 토큰과 전체 리그 순위를 확인하세요. 팝업은 바깥을 클릭하면 닫히고, 앱을 종료하기 전까지 토큰은 계속 동기화됩니다. 설치한 앱의 **로그인 시 실행**을 켜면 다음 로그인에도 자동 실행합니다.
+
+The Mac menu bar or Windows notification area shows the pinned tools' tokens and global ranks. Clicking outside hides the panel; syncing continues until the app quits. Turn on **Start at login** in the packaged app to resume automatically after signing in.
+
+```sh
+npm ci
+npm run desktop:package -- darwin arm64
+npm run desktop:package -- win32 x64
+```
+
+기본 빌드 경로는 `dist/`입니다. 빌드한 앱은 공식 서버에 연결하며, 공식 서버에도 이 버전의 API가 배포되어 있어야 합니다. 로컬 테스트는 웹 서버를 먼저 시작하고 아래처럼 실행합니다. 정식 배포 전 macOS 서명·공증 및 Windows 서명을 별도로 설정하세요.
+
+Builds are written to `dist/`. The bundled app connects to the hosted league, which must be upgraded to this API version. To preview on a local Mac, start the web server first and run the command below. Configure macOS signing/notarization and Windows signing before public distribution.
+
+```sh
+LEAGUE_DESKTOP_LOCAL=http://127.0.0.1:4173/ npm run desktop
+```
+
+In Windows PowerShell: `$env:LEAGUE_DESKTOP_LOCAL='http://127.0.0.1:4173/'; npm run desktop`.
 
 ## 순위와 데이터 · Scoring and data
 
 - 순위는 UTC 월요일부터 일요일까지의 토큰 합계로 계산합니다. 전체 순위와 AI별 순위를 볼 수 있습니다.
 - 기기별 재전송은 직전 합계를 교체합니다. 프롬프트, 코드, 응답과 로그 경로는 전송하지 않습니다. 서로 다른 기기 키로 같은 로그를 동기화하면 같은 기록을 두 번 셀 수 있습니다.
 - 전체 리그 공개는 선택 사항입니다. 친구 리그 멤버에게는 닉네임과 합계가 보여요. 기기를 해제하면 그 기기에서 전송한 기록이 삭제됩니다.
+- 앱에서 연결만 끊으면 기기 키의 로컬 사본만 제거합니다. 서버에서 키를 폐기하고 기록을 지우려면 웹의 **기기 해제**를 사용하세요.
 
 - Standings use weekly token totals in UTC, Monday through Sunday. View combined or per-tool standings.
 - Each new snapshot replaces the previous device total. Prompts, code, responses, and log paths stay on device. Syncing the same logs under multiple device keys may double count.
 - Global sharing is opt-in. Friend-league members can see nicknames and totals. Disconnecting a device deletes the totals it uploaded.
+- Unlinking in the desktop app removes just its locally stored key. Use the website's device removal to revoke the key and erase the device's uploaded totals.

@@ -1,11 +1,19 @@
 {
   "name": "league-of-ai",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
+  "productName": "League of AI",
+  "main": "desktop/main.mjs",
   "type": "module",
   "engines": { "node": ">=24" },
   "scripts": {
     "start": "node server.mjs",
-    "test": "node --test"
+    "test": "node --test test/*.test.mjs",
+    "desktop": "electron .",
+    "desktop:package": "node desktop/package.mjs"
+  },
+  "devDependencies": {
+    "@electron/packager": "20.3.1",
+    "electron": "45.6.1"
   }
 }

@@ -1,12 +1,12 @@
 import { createReadStream } from 'node:fs';
-import { readdir, stat } from 'node:fs/promises';
+import { readFile, readdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 
-const interval = 15_000;
+export const interval = 15_000;
 const isoDay = (date) => date.toISOString().slice(0, 10);
 const validCount = (value) => Number.isSafeInteger(value) && value >= 0;
 
@@ -34,9 +34,14 @@ export async function readUsage(lines, provider, firstDay, lastDay) {
   const results = new Map();
   for await (const line of lines) {
     if (line.length > 2_000_000) continue;
-    if (provider === 'codex' ? !line.includes('"token_count"') : !line.includes('"usage"')) continue;
+    const marker = provider === 'codex' ? '"token_count"' : provider === 'gemini-cli' ? '"tokens"' : '"usage"';
+    if (!line.includes(marker)) continue;
     let item;
     try { item = JSON.parse(line); } catch { continue; }
+    if (provider === 'gemini-cli') {
+      recognized = addGemini(item, firstDay, lastDay, results) || recognized;
+      continue;
+    }
     const timestamp = typeof item?.timestamp === 'string' ? Date.parse(item.timestamp) : NaN;
     if (!Number.isFinite(timestamp)) continue;
     const day = isoDay(new Date(timestamp));
@@ -70,6 +75,29 @@ export async function readUsage(lines, provider, firstDay, lastDay) {
   return { recognized, results };
 }
 
+function addGemini(record, firstDay, lastDay, results) {
+  const timestamp = typeof record?.timestamp === 'string' ? Date.parse(record.timestamp) : NaN;
+  if (record?.type !== 'gemini' || typeof record.id !== 'string' || !Number.isFinite(timestamp)) return false;
+  const day = isoDay(new Date(timestamp));
+  if (day < firstDay || day > lastDay) return false;
+  const usage = record.tokens;
+  // Cached prompt tokens are already part of input. Prefer the provider's reported total.
+  const total = validCount(usage?.total) && usage.total > 0 ? usage.total : sumFields(usage, ['input', 'output', 'thoughts', 'tool']);
+  if (total === null) return false;
+  results.set(record.id, Math.max(total, results.get(record.id) ?? 0));
+  return true;
+}
+
+async function readGeminiJson(file, firstDay, lastDay, size) {
+  const results = new Map();
+  if (size > 64_000_000) return { recognized: false, results };
+  try {
+    const session = JSON.parse(await readFile(file, 'utf8'));
+    for (const record of Array.isArray(session?.messages) ? session.messages : []) addGemini(record, firstDay, lastDay, results);
+  } catch (error) { if (!(error instanceof SyntaxError)) throw error; }
+  return { recognized: results.size > 0, results };
+}
+
 async function* jsonLines(stream) {
   let pending = '';
   let overflow = false;
@@ -84,6 +112,7 @@ async function* jsonLines(stream) {
       overflow = false;
     }
   }
+  if (!overflow && pending) yield pending;
 }
 
 async function* findLogs(directory, provider, depth = 0) {
@@ -94,7 +123,9 @@ async function* findLogs(directory, provider, depth = 0) {
   for (const entry of entries) {
     const file = join(directory, entry.name);
     if (entry.isDirectory()) yield* findLogs(file, provider, depth + 1);
-    if (entry.isFile() && entry.name.endsWith('.jsonl') && (provider !== 'codex' || basename(file).startsWith('rollout-'))) yield file;
+    if (!entry.isFile()) continue;
+    if (provider === 'gemini-cli' ? /^session-.+\.jsonl?$/.test(entry.name) :
+      entry.name.endsWith('.jsonl') && (provider !== 'codex' || basename(file).startsWith('rollout-'))) yield file;
   }
 }
 
@@ -114,8 +145,10 @@ export async function scanProvider(provider, directories, now, cache) {
         const fingerprint = [firstDay, lastDay, metadata.size, metadata.mtimeMs].join(':');
         let entry = cache.get(file);
         if (entry?.fingerprint !== fingerprint) {
-          const stream = createReadStream(file, { encoding: 'utf8' });
-          entry = { fingerprint, ...await readUsage(jsonLines(stream), provider, firstDay, lastDay) };
+          const parsed = provider === 'gemini-cli' && file.endsWith('.json')
+            ? await readGeminiJson(file, firstDay, lastDay, metadata.size)
+            : await readUsage(jsonLines(createReadStream(file, { encoding: 'utf8' })), provider, firstDay, lastDay);
+          entry = { fingerprint, ...parsed };
           cache.set(file, entry);
         }
         recognized ||= entry.recognized;
@@ -129,13 +162,86 @@ export async function scanProvider(provider, directories, now, cache) {
   return recognized ? [...merged.values()].reduce((sum, count) => sum + count, 0) : null;
 }
 
-async function run() {
-  const rawUrl = process.argv[2] ?? 'http://127.0.0.1:4173';
+async function geminiDirectories(home) {
+  const tmp = join(home, 'tmp');
+  try {
+    return (await readdir(tmp, { withFileTypes: true })).filter((project) => project.isDirectory())
+      .map((project) => join(tmp, project.name, 'chats'));
+  } catch (error) { if (error.code === 'ENOENT') return []; throw error; }
+}
+
+export async function readOpenCode(file, now) {
+  try {
+    const metadata = await stat(file);
+    if (!metadata.isFile()) return null;
+  } catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+  const { DatabaseSync } = await import('node:sqlite');
+  const database = new DatabaseSync(file, { readOnly: true, timeout: 250 });
+  try {
+    // Count each completed step, not the assistant summary (which can repeat the last step).
+    if (!database.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'part'").get()) return null;
+    const rows = database.prepare(`
+      SELECT json_extract(data, '$.tokens') AS tokens FROM part
+      WHERE time_created >= ? AND time_created <= ?
+        AND CASE WHEN json_valid(data) THEN json_extract(data, '$.type') = 'step-finish' ELSE 0 END
+    `).iterate(Date.parse(weekStart(now) + 'T00:00:00Z'), now.valueOf());
+    let total = null;
+    for (const row of rows) {
+      const usage = row.tokens && JSON.parse(row.tokens);
+      if (!usage || typeof usage !== 'object') continue;
+      const components = sumFields({ ...usage, read: usage.cache?.read, write: usage.cache?.write },
+        ['input', 'output', 'reasoning', 'read', 'write']);
+      const count = components ?? (validCount(usage.total) ? usage.total : null);
+      if (count !== null) total = (total ?? 0) + count;
+    }
+    return total;
+  } finally { database.close(); }
+}
+
+export function leagueURL(rawUrl) {
   const base = new URL(rawUrl);
   if (base.username || base.password || base.search || base.hash || base.pathname !== '/' ||
     !(base.protocol === 'https:' || (base.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(base.hostname)))) {
     throw new Error('공식 리그 HTTPS 주소 또는 로컬 주소가 필요합니다. / Use the league HTTPS or loopback URL.');
   }
+  return base;
+}
+
+export function createCollector({ home = homedir(), env = process.env, onReadError = () => {} } = {}) {
+  const codex = env.CODEX_HOME ?? join(home, '.codex');
+  const claude = env.CLAUDE_CONFIG_DIR ?? join(home, '.claude');
+  const gemini = join(env.GEMINI_CLI_HOME ?? home, '.gemini');
+  const openCode = join(env.XDG_DATA_HOME ?? join(home, '.local', 'share'), 'opencode', 'opencode.db');
+  const scans = [
+    ['codex', () => [join(codex, 'sessions'), join(codex, 'archived_sessions')], new Map()],
+    ['claude-code', () => [join(claude, 'projects')], new Map()],
+    ['gemini-cli', () => geminiDirectories(gemini), new Map()],
+    ['opencode'],
+  ];
+  return async (now = new Date()) => {
+    const totals = {};
+    for (const [provider, directories, cache] of scans) {
+      try {
+        const count = directories ? await scanProvider(provider, await directories(), now, cache) : await readOpenCode(openCode, now);
+        if (validCount(count) && count <= 1_000_000_000_000) totals[provider] = count;
+      } catch { onReadError(provider); }
+    }
+    return totals;
+  };
+}
+
+export async function deviceRequest(base, key, path, data) {
+  return fetch(new URL(path, base), {
+    method: data === undefined ? 'GET' : 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key },
+    body: data === undefined ? undefined : JSON.stringify(data),
+    redirect: 'error',
+    signal: AbortSignal.timeout(10_000),
+  });
+}
+
+async function run() {
+  const base = leagueURL(process.argv[2] ?? 'http://127.0.0.1:4173');
   let key = process.env.LEAGUE_DEVICE_KEY;
   if (!key) {
     const terminal = createInterface({ input: process.stdin, output: process.stdout, historySize: 0 });
@@ -144,34 +250,22 @@ async function run() {
   }
   if (!/^[a-f0-9]{64}$/.test(key)) throw new Error('기기 연결 키를 확인하세요. / Check your device key.');
 
-  const codex = process.env.CODEX_HOME ?? join(homedir(), '.codex');
-  const claude = process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude');
-  const providers = [
-    ['codex', [join(codex, 'sessions'), join(codex, 'archived_sessions')], new Map()],
-    ['claude-code', [join(claude, 'projects')], new Map()],
-  ];
+  const collect = createCollector({ onReadError: (provider) => {
+    console.warn(provider + ': 로컬 로그를 읽지 못했어요. / Could not read local logs.');
+  } });
   let lastStatus = '';
   while (true) {
     const now = new Date();
-    const totals = {};
-    for (const [provider, directories, cache] of providers) {
-      try {
-        const count = await scanProvider(provider, directories, now, cache);
-        if (count !== null && validCount(count) && count <= 1_000_000_000_000) totals[provider] = count;
-      } catch {
-        console.warn(provider + ': 로컬 로그를 읽지 못했어요. / Could not read local logs.');
-      }
-    }
+    const totals = await collect(now);
     try {
-      const response = await fetch(new URL('/api/tokens/sync', base), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key },
-        body: JSON.stringify({ week: weekStart(now), totals }),
-        redirect: 'error',
-        signal: AbortSignal.timeout(10_000),
-      });
-      if (response.status === 401) throw new Error('badDevice');
-      if (!response.ok) throw new Error('syncFailed');
+      const response = await deviceRequest(base, key, '/api/tokens/sync', { week: weekStart(now), totals });
+      // An older self-hosted server can still receive the original two providers.
+      const compatible = response.status === 400 && Object.keys(totals).some((id) => !['codex', 'claude-code'].includes(id))
+        ? await deviceRequest(base, key, '/api/tokens/sync', { week: weekStart(now), totals: Object.fromEntries(
+          Object.entries(totals).filter(([id]) => ['codex', 'claude-code'].includes(id))) })
+        : response;
+      if (compatible.status === 401) throw new Error('badDevice');
+      if (!compatible.ok) throw new Error('syncFailed');
       const status = JSON.stringify(totals);
       if (lastStatus !== status) {
         const display = Object.entries(totals).map(([name, count]) => name + ' ' + count.toLocaleString()).join(' · ');

@@ -4,16 +4,17 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
+import { defaultPreferences, isBoard, isProvider, validPreferences } from './public/providers.mjs';
 
 const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
+  ['/providers.mjs', ['providers.mjs', 'text/javascript; charset=utf-8']],
   ['/style.css', ['style.css', 'text/css; charset=utf-8']],
   ['/collector.mjs', ['../collector.mjs', 'text/plain; charset=utf-8']],
 ].map(([path, [file, type]]) => [path, { body: readFileSync(new URL(`./public/${file}`, import.meta.url)), type }]));
 
 const categories = new Set(['chat', 'code', 'image', 'video', 'audio', 'other']);
-const tokenSources = new Set(['codex', 'claude-code']);
 const safeLabel = /^[\p{L}\p{N}\p{M} ._&+()/-]+$/u;
 const sessionPattern = /^[a-f0-9]{64}$/;
 const digest = (value) => createHash('sha256').update(value).digest('hex');
@@ -86,6 +87,10 @@ export function createLeague({ filename = ':memory:', clock = () => new Date(), 
       name TEXT NOT NULL, secret_hash TEXT UNIQUE NOT NULL
     );
     CREATE INDEX IF NOT EXISTS token_devices_player ON token_devices(player_id);
+    CREATE TABLE IF NOT EXISTS ui_preferences (
+      player_id TEXT PRIMARY KEY REFERENCES players(id) ON DELETE CASCADE,
+      first_ai TEXT NOT NULL, second_ai TEXT NOT NULL, home TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS token_snapshots (
       device_id TEXT NOT NULL REFERENCES token_devices(id) ON DELETE CASCADE,
       week TEXT NOT NULL, provider TEXT NOT NULL, tokens INTEGER NOT NULL, updated_at TEXT NOT NULL,
@@ -100,6 +105,43 @@ export function createLeague({ filename = ':memory:', clock = () => new Date(), 
     : undefined;
   const playerForRequest = (request) => playerFor(request.headers.cookie?.match(/(?:^|; *)league_session=([^;]+)/)?.[1]);
   const roomsFor = (id) => db.prepare(`SELECT r.code, r.name FROM rooms r JOIN members m ON m.room_code = r.code WHERE m.player_id = ? ORDER BY r.name`).all(id);
+  const preferencesFor = (id) => {
+    const row = id && db.prepare('SELECT first_ai, second_ai, home FROM ui_preferences WHERE player_id = ?').get(id);
+    const prefs = row && { pinned: [row.first_ai, row.second_ai], home: row.home };
+    return validPreferences(prefs) ? prefs : defaultPreferences;
+  };
+  const totalsFor = (id, week) => id ? db.prepare(`
+    SELECT s.provider, SUM(s.tokens) AS tokens, MAX(s.updated_at) AS updatedAt
+    FROM token_snapshots s JOIN token_devices d ON d.id = s.device_id
+    WHERE d.player_id = ? AND s.week = ? GROUP BY s.provider
+  `).all(id, week.start) : [];
+  const deviceFor = (request) => {
+    const key = request.headers.authorization?.match(/^Bearer ([a-f0-9]{64})$/)?.[1];
+    const device = key && db.prepare(`
+      SELECT d.id AS deviceID, p.id, p.nickname, p.public_league
+      FROM token_devices d JOIN players p ON p.id = d.player_id WHERE d.secret_hash = ?
+    `).get(digest(key));
+    if (!device) throw problem(401, 'badDevice');
+    return device;
+  };
+
+  function toolRanks(week, player, room, ids) {
+    if (!player || (!room && !player.public_league)) return {};
+    const filter = room ? 'EXISTS (SELECT 1 FROM members m WHERE m.player_id = p.id AND m.room_code = ?)' : 'p.public_league = 1';
+    const query = db.prepare(`
+      SELECT COUNT(*) AS higher FROM (
+        SELECT p.id FROM token_snapshots s JOIN token_devices d ON d.id = s.device_id
+        JOIN players p ON p.id = d.player_id
+        WHERE s.week = ? AND s.provider = ? AND ${filter}
+        GROUP BY p.id HAVING SUM(s.tokens) > ?
+      )
+    `);
+    const own = new Map(totalsFor(player.id, week).map((item) => [item.provider, item.tokens]));
+    return Object.fromEntries(ids.filter((id) => (own.get(id) ?? 0) > 0).map((id) => {
+      const { higher } = query.get(week.start, id, ...(room ? [room] : []), own.get(id));
+      return [id, higher + 1];
+    }));
+  }
 
   function leaderboard(week, player, room, category) {
     if (room && !db.prepare('SELECT 1 FROM members WHERE room_code = ? AND player_id = ?').get(room, player?.id ?? '')) {
@@ -180,21 +222,29 @@ export function createLeague({ filename = ':memory:', clock = () => new Date(), 
       const player = playerForRequest(request);
       const now = clock();
       const week = currentWeek(now);
+      if (method === 'GET' && pathname === '/api/tokens/device') {
+        const device = deviceFor(request);
+        const preferences = preferencesFor(device.id);
+        return send(200, {
+          week, preferences, ranks: toolRanks(week, device, null, preferences.pinned),
+          totals: totalsFor(device.id, week).filter((entry) => preferences.pinned.includes(entry.provider)),
+          publicLeague: !!device.public_league,
+        });
+      }
       if (method === 'GET' && pathname === '/api/tokens') {
+        const preferences = preferencesFor(player?.id);
         const provider = url.searchParams.get('provider') || 'all';
+        const board = provider === 'home' ? preferences.home : provider;
         const room = url.searchParams.get('room');
-        if (provider !== 'all' && !tokenSources.has(provider)) throw problem(400, 'invalidCategory');
-        const totals = player ? db.prepare(`
-          SELECT s.provider, SUM(s.tokens) AS tokens, MAX(s.updated_at) AS updatedAt
-          FROM token_snapshots s JOIN token_devices d ON d.id = s.device_id
-          WHERE d.player_id = ? AND s.week = ? GROUP BY s.provider
-        `).all(player.id, week.start) : [];
+        if (!isBoard(board)) throw problem(400, 'invalidCategory');
+        const standings = tokenBoard(week, player, room, board);
+        const totals = totalsFor(player?.id, week);
         const devices = player ? db.prepare('SELECT id, name FROM token_devices WHERE player_id = ? ORDER BY name, id').all(player.id) : [];
         return send(200, {
-          week, totals, devices,
+          week, totals, devices, preferences, board, ranks: toolRanks(week, player, room, preferences.pinned),
           player: player ? { nickname: player.nickname, publicLeague: !!player.public_league } : null,
           rooms: player ? roomsFor(player.id) : [],
-          ...tokenBoard(week, player, room, provider),
+          ...standings,
         });
       }
       if (method === 'GET' && pathname === '/api/state') {
@@ -214,14 +264,12 @@ export function createLeague({ filename = ':memory:', clock = () => new Date(), 
       const data = await payload(request);
 
       if (pathname === '/api/tokens/sync') {
-        const secret = request.headers.authorization?.match(/^Bearer ([a-f0-9]{64})$/)?.[1];
-        const device = secret && db.prepare('SELECT id FROM token_devices WHERE secret_hash = ?').get(digest(secret));
-        if (!device) throw problem(401, 'badDevice');
+        const { deviceID } = deviceFor(request);
         if (data.week !== week.start) throw problem(409, 'invalidWeek');
         if (!data.totals || typeof data.totals !== 'object' || Array.isArray(data.totals)) throw problem(400, 'invalidRequest');
         const totals = Object.entries(data.totals);
         for (const [provider, value] of totals) {
-          if (!tokenSources.has(provider) || !Number.isSafeInteger(value) || value < 0 || value > 1_000_000_000_000) {
+          if (!isProvider(provider) || !Number.isSafeInteger(value) || value < 0 || value > 1_000_000_000_000) {
             throw problem(400, 'invalidRequest');
           }
         }
@@ -231,7 +279,7 @@ export function createLeague({ filename = ':memory:', clock = () => new Date(), 
         `);
         db.exec('BEGIN');
         try {
-          for (const [provider, value] of totals) write.run(device.id, week.start, provider, value, now.toISOString());
+          for (const [provider, value] of totals) write.run(deviceID, week.start, provider, value, now.toISOString());
           db.exec('COMMIT');
         } catch (error) {
           db.exec('ROLLBACK');
@@ -260,6 +308,14 @@ export function createLeague({ filename = ':memory:', clock = () => new Date(), 
       if (!player) throw problem(401, 'signIn');
 
       switch (pathname) {
+        case '/api/preferences': {
+          if (!validPreferences(data)) throw problem(400, 'invalidPreferences');
+          db.prepare(`
+            INSERT INTO ui_preferences (player_id, first_ai, second_ai, home) VALUES (?, ?, ?, ?)
+            ON CONFLICT (player_id) DO UPDATE SET first_ai = excluded.first_ai, second_ai = excluded.second_ai, home = excluded.home
+          `).run(player.id, ...data.pinned, data.home);
+          return send(200, {});
+        }
         case '/api/tokens/devices/create': {
           const name = label(data.name, 32);
           const count = db.prepare('SELECT COUNT(*) AS count FROM token_devices WHERE player_id = ?').get(player.id).count;

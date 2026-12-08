@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <link rel="stylesheet" href="./panel.css">
+  <script type="module" src="./panel.js"></script>
+  <title>League of AI</title>
+</head>
+<body>
+  <header>
+    <div><h1>League of AI</h1><div id="status" role="status"></div></div>
+    <button id="hide" class="icon" aria-label="Hide">×</button>
+  </header>
+  <main>
+    <form id="connect" hidden>
+      <p data-label="setup"></p>
+      <label for="key" data-label="key"></label>
+      <input id="key" type="password" maxlength="64" autocomplete="off" spellcheck="false" required>
+      <button class="primary" data-label="connect"></button>
+    </form>
+    <section id="connected" hidden aria-label="Pinned AI tools">
+      <p id="scope" data-label="weekly"></p>
+      <div id="cards"></div>
+    </section>
+    <p id="error" role="alert" hidden></p>
+  </main>
+  <footer>
+    <label id="start" hidden><input id="login" type="checkbox"><span data-label="onLogin"></span></label>
+    <div class="actions">
+      <button id="site" data-label="site"></button>
+      <button id="disconnect" data-label="disconnect" hidden></button>
+    </div>
+  </footer>
+</body>
+</html>
