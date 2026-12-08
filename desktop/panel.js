@@ -4,6 +4,7 @@ const ko = {
   setup: '웹에서 기기 연결 키를 만든 뒤 붙여넣으세요. 연결하면 터미널 없이 토큰 합계가 동기화돼요.',
   key: '기기 연결 키', connect: '연결', hide: '닫기', notConnected: '기기 연결 필요',
   site: '웹 리그 · 설정', disconnect: '이 앱 연결 끊기', onLogin: '로그인 시 실행',
+  sessionKey: 'Linux에서는 앱을 종료하면 다음 실행 때 같은 기기 키를 다시 입력해야 해요.', quit: '종료',
   syncing: '백그라운드 동기화 중', waiting: '지원 로그 대기 중', partial: '일부 로컬 로그를 읽지 못했어요.',
   offline: '서버 연결 실패 · 마지막 수신 기록', oldServer: '리그 서버 업데이트가 필요해요.',
   badDevice: '기기 키가 없거나 해제됐어요.', credentials: '기기 연결 키 64자리를 확인하세요.',
@@ -14,6 +15,7 @@ const en = {
   setup: 'Create a device key on the web and paste it here. Token totals then sync without a terminal.',
   key: 'Device key', connect: 'Connect', hide: 'Hide', notConnected: 'Connect a device',
   site: 'Web league & settings', disconnect: 'Unlink this app', onLogin: 'Start at login',
+  sessionKey: 'On Linux, enter the same device key again after quitting the app.', quit: 'Quit',
   syncing: 'Syncing in the background', waiting: 'Waiting for supported logs', partial: 'Some local logs could not be read.',
   offline: 'Connection lost · last received data', oldServer: 'The league server needs an update.',
   badDevice: 'This device key is invalid or revoked.', credentials: 'Check the 64-character device key.',
@@ -42,6 +44,8 @@ function render(state) {
   $('connected').hidden = !state.connected;
   $('disconnect').hidden = !state.connected && !state.loadError;
   $('start').hidden = !state.loginSupported;
+  $('session-key').hidden = !state.sessionKeyOnly;
+  $('quit').hidden = !state.sessionKeyOnly;
   $('login').checked = state.login;
   if (!state.connected) return;
 
@@ -95,6 +99,7 @@ $('login').onchange = (event) => {
 };
 $('site').onclick = () => void window.league.open();
 $('hide').onclick = () => void window.league.hide();
+$('quit').onclick = () => void window.league.quit();
 document.addEventListener('keydown', (event) => { if (event.key === 'Escape') void window.league.hide(); });
 window.league.onUpdate(render);
 void window.league.state().then(render);

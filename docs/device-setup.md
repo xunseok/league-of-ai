@@ -17,7 +17,9 @@
 
 ### 2. 데스크톱 앱 또는 터미널 수집기 연결하기
 
-Mac의 메뉴바·Windows의 알림 영역(시계 옆, 필요하면 **숨겨진 아이콘 표시**)에서 **League of AI**를 열고 기기 연결 키를 붙여넣습니다. **로그인 시 실행**을 켜면 다음 로그인에도 자동으로 수집합니다. 터미널 수집기에서 옮겨오면 기존 터미널 수집기를 종료한 후 **같은 기기 키**를 사용하세요. 새 키를 만들면 기존 기록과 중복될 수 있습니다. 데스크톱 앱과 서버가 모두 이 버전이어야 하며, 앱 빌드 방법은 [README](../README.md#메뉴바--windows-알림-영역--desktop-tray)에 있습니다.
+[GitHub Releases](https://github.com/xunseok/league-of-ai/releases)의 **Assets**에서 운영체제별 앱을 받고 압축을 풉니다. 비공개 저장소 접근 권한이 필요합니다. Mac의 메뉴바·Windows의 알림 영역(시계 옆, 필요하면 **숨겨진 아이콘 표시**) 또는 Linux의 앱 창에서 **League of AI**를 열고 기기 연결 키를 붙여넣습니다. Linux는 압축을 푼 폴더에서 `./league-of-ai`를 실행합니다.
+
+Mac과 Windows는 **로그인 시 실행**을 켤 수 있습니다. Linux는 앱을 종료 후 다시 열 때 같은 기기 키를 입력합니다. 터미널 수집기에서 옮겨오면 기존 터미널 수집기를 종료한 후 **같은 기기 키**를 사용하세요. 새 키를 만들면 기존 기록과 중복될 수 있습니다.
 
 데스크톱 앱 대신 터미널을 쓰려면 웹의 **수집기 다운로드**로 `collector.mjs`를 받은 뒤 아래 명령을 실행합니다. 다운로드 위치가 다르면 첫 줄의 폴더를 바꾸세요.
 
@@ -62,7 +64,9 @@ The recovery key signs you into your profile. The device key authorizes token sy
 
 ### 2. Connect in the tray app or terminal
 
-Open **League of AI** in the Mac menu bar or the Windows notification area by the clock (check hidden icons if needed), then paste your device key. Enable **Start at login** to resume automatically after signing in. When switching from the terminal on the same computer, stop the old collector and **reuse that computer’s device key** to avoid double-counting. The desktop app and server both need the current version. See [README](../README.md) for build instructions.
+Download the appropriate build under **Assets** on [GitHub Releases](https://github.com/xunseok/league-of-ai/releases), then extract it. You need access to the private repository. Open **League of AI** in the Mac menu bar, Windows notification area (check hidden icons if needed), or Linux desktop window and paste your device key. On Linux, run `./league-of-ai` from the extracted directory.
+
+On Mac and Windows you can enable **Start at login**. On Linux, enter the same key after quitting and reopening the app. When switching from the terminal on the same computer, stop the old collector and **reuse that computer’s device key** to avoid double-counting.
 
 If using the terminal instead, select **Download collector** in the web settings. Run these commands from the download folder. Adjust the first line if needed.
 

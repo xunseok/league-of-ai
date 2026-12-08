@@ -70,21 +70,26 @@ Use the league's HTTPS origin for a public deployment. The collector syncs suppo
 
 Players share standings when they use the same server address. By default the server is available only on the host computer. For a trusted local-network trial, set `HOST` to `0.0.0.0` and share the host computer’s address and port.
 
-## 메뉴바 · Windows 알림 영역 · Desktop tray
+## 데스크톱 앱 · Desktop app
 
 Mac 메뉴바나 Windows 작업 표시줄의 알림 영역에서 대표 AI 두 개의 토큰과 전체 리그 순위를 확인하세요. 팝업은 바깥을 클릭하면 닫히고, 앱을 종료하기 전까지 토큰은 계속 동기화됩니다. 설치한 앱의 **로그인 시 실행**을 켜면 다음 로그인에도 자동 실행합니다.
 
 The Mac menu bar or Windows notification area shows the pinned tools' tokens and global ranks. Clicking outside hides the panel; syncing continues until the app quits. Turn on **Start at login** in the packaged app to resume automatically after signing in.
 
+[GitHub Releases](https://github.com/xunseok/league-of-ai/releases)의 **Assets**에서 OS에 맞는 테스트 빌드를 받으세요. 비공개 저장소에 접근 권한이 있어야 합니다. Linux는 압축을 푼 폴더에서 `./league-of-ai`를 실행하세요. 트레이가 없는 데스크톱에서도 앱 창을 사용할 수 있습니다. Linux 앱은 기기 키를 디스크에 저장하지 않으므로 앱 종료 후 다시 실행할 때 같은 키를 넣어야 합니다.
+
+Download the matching preview build under **Assets** on [GitHub Releases](https://github.com/xunseok/league-of-ai/releases). You need access to the private repository. On Linux, extract the archive and run `./league-of-ai` inside the extracted directory. A normal app window is available when your desktop has no tray. The Linux app does not save the device key to disk, so re-enter the same key after quitting and restarting.
+
 ```sh
 npm ci
 npm run desktop:package -- darwin arm64
 npm run desktop:package -- win32 x64
+npm run desktop:package -- linux x64
 ```
 
-기본 빌드 경로는 `dist/`입니다. 빌드한 앱은 공식 서버에 연결하며, 공식 서버에도 이 버전의 API가 배포되어 있어야 합니다. 로컬 테스트는 웹 서버를 먼저 시작하고 아래처럼 실행합니다. 정식 배포 전 macOS 서명·공증 및 Windows 서명을 별도로 설정하세요.
+기본 빌드 경로는 `dist/`입니다. 빌드한 앱은 공식 서버에 연결하며, 서버에도 데스크톱 API가 배포되어 있어야 합니다. 로컬 테스트는 웹 서버를 먼저 시작하고 아래처럼 실행합니다. 정식 배포 전 macOS 서명·공증 및 Windows 서명을 별도로 설정하세요.
 
-Builds are written to `dist/`. The bundled app connects to the hosted league, which must be upgraded to this API version. To preview on a local Mac, start the web server first and run the command below. Configure macOS signing/notarization and Windows signing before public distribution.
+Builds are written to `dist/`. The bundled app connects to the hosted league, which must be running the desktop API. To preview on a local Mac, start the web server first and run the command below. Configure macOS signing/notarization and Windows signing before public distribution.
 
 ```sh
 LEAGUE_DESKTOP_LOCAL=http://127.0.0.1:4173/ npm run desktop

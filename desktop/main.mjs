@@ -12,7 +12,9 @@ const base = leagueURL(/^http:\/\/127\.0\.0\.1:\d{1,5}\/$/.test(local ?? '') ? l
 const html = 'league-ui://panel/desktop/panel.html';
 const uiFiles = new Set(['/desktop/panel.html', '/desktop/panel.css', '/desktop/panel.js', '/public/providers.mjs']);
 const windows = process.platform === 'win32';
-const supported = windows || process.platform === 'darwin';
+const mac = process.platform === 'darwin';
+const linux = process.platform === 'linux';
+const persistentKey = windows || mac;
 const loginOptions = windows ? { args: ['--background'] } : {};
 const pattern = /^[a-f0-9]{64}$/;
 const downloadKey = 'device-key.encrypted';
@@ -32,6 +34,7 @@ let syncing = false;
 let editing = false;
 let readyToShow = false;
 let loadError = false;
+let quitting = false;
 const readErrors = new Set();
 const collect = createCollector({ onReadError: (id) => readErrors.add(id) });
 
@@ -44,6 +47,7 @@ function image(scale) {
     if (!inside(x / scale, y / scale)) continue;
     const offset = (y * size + x) * 4;
     if (windows) bitmap.fill(255, offset, offset + 3);
+    if (linux) bitmap.set([130, 222, 151], offset);
     bitmap[offset + 3] = 255;
   }
   return { buffer: nativeImage.createFromBitmap(bitmap, { width: size, height: size }).toPNG(), scaleFactor: scale };
@@ -52,15 +56,16 @@ function image(scale) {
 function icon() {
   const result = nativeImage.createEmpty();
   for (const scale of [1, 2]) result.addRepresentation(image(scale));
-  if (!windows) result.setTemplateImage(true);
+  if (mac) result.setTemplateImage(true);
   return result;
 }
 
 function view() {
   const current = summary?.week?.start === weekStart(new Date()) ? summary : null;
   return {
-    status, connected: !!key, loadError, origin: base.origin, loginSupported: supported && app.isPackaged,
-    login: supported && app.isPackaged ? app.getLoginItemSettings(loginOptions).openAtLogin : false,
+    status, connected: !!key, loadError, origin: base.origin, loginSupported: persistentKey && app.isPackaged,
+    login: persistentKey && app.isPackaged ? app.getLoginItemSettings(loginOptions).openAtLogin : false,
+    sessionKeyOnly: linux,
     preferences: summary?.preferences ?? defaultPreferences,
     totals: current?.totals ?? [], ranks: current?.ranks ?? {}, publicLeague: current?.publicLeague,
     readErrors: [...readErrors],
@@ -72,8 +77,16 @@ function publish() {
 }
 
 function togglePanel() {
-  if (!readyToShow || !tray) return;
+  if (!readyToShow) return;
   if (panel.isVisible()) return panel.hide();
+  if (linux) {
+    // A regular window remains accessible on desktops without notification-area icons.
+    publish();
+    panel.show();
+    panel.focus();
+    return;
+  }
+  if (!tray) return;
   const anchor = tray.getBounds();
   const position = anchor.width && anchor.height
     ? { x: anchor.x + anchor.width / 2, y: anchor.y + anchor.height / 2 }
@@ -147,6 +160,7 @@ async function sync() {
 const keyPath = () => join(app.getPath('userData'), downloadKey);
 
 async function loadKey() {
+  if (!persistentKey) return;
   const encrypted = await readFile(keyPath()).catch((error) => {
     if (error.code === 'ENOENT') return null;
     throw error;
@@ -171,7 +185,7 @@ handle('open', async (value) => { await openSite(value); return {}; });
 handle('hide', () => { panel.hide(); return {}; });
 handle('quit', () => { app.quit(); return {}; });
 handle('login', (enabled) => {
-  if (typeof enabled !== 'boolean' || !supported || !app.isPackaged) return { error: 'loginUnavailable' };
+  if (typeof enabled !== 'boolean' || !persistentKey || !app.isPackaged) return { error: 'loginUnavailable' };
   app.setLoginItemSettings({ ...loginOptions, openAtLogin: enabled });
   publish();
   const updated = view();
@@ -184,11 +198,13 @@ handle('connect', async (raw) => {
   editing = true;
   try {
     const next = await deviceSummary(nextKey);
-    try {
-      if (!supported || !await safeStorage.isAsyncEncryptionAvailable()) throw new Error('storage');
-      const encrypted = await safeStorage.encryptStringAsync(JSON.stringify({ key: nextKey, origin: base.origin }));
-      await writeFile(keyPath(), encrypted, { mode: 0o600 });
-    } catch { throw new Error('storage'); }
+    if (persistentKey) {
+      try {
+        if (!await safeStorage.isAsyncEncryptionAvailable()) throw new Error('storage');
+        const encrypted = await safeStorage.encryptStringAsync(JSON.stringify({ key: nextKey, origin: base.origin }));
+        await writeFile(keyPath(), encrypted, { mode: 0o600 });
+      } catch { throw new Error('storage'); }
+    } else if (!linux) throw new Error('storage');
     revision++;
     key = nextKey;
     loadError = false;
@@ -205,7 +221,7 @@ handle('disconnect', async () => {
   if (editing) return { error: 'storage' };
   editing = true;
   try {
-    await rm(keyPath(), { force: true }).catch(() => { throw new Error('storage'); });
+    if (persistentKey) await rm(keyPath(), { force: true }).catch(() => { throw new Error('storage'); });
     revision++;
     key = null;
     loadError = false;
@@ -221,9 +237,9 @@ if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', () => { if (readyToShow && !panel.isVisible()) togglePanel(); });
   app.on('window-all-closed', () => {});
-  app.on('before-quit', () => clearInterval(timer));
+  app.on('before-quit', () => { quitting = true; clearInterval(timer); });
   app.whenReady().then(async () => {
-    if (process.platform === 'darwin') app.setActivationPolicy('accessory');
+    if (mac) app.setActivationPolicy('accessory');
     protocol.handle('league-ui', (request) => {
       const url = new URL(request.url);
       if (request.method !== 'GET' || url.hostname !== 'panel' || !uiFiles.has(url.pathname)) {
@@ -232,33 +248,37 @@ else {
       return net.fetch(new URL('..' + url.pathname, import.meta.url).href);
     });
     panel = new BrowserWindow({
-      width: 360, height: 390, show: false, frame: false, resizable: false, skipTaskbar: true,
-      alwaysOnTop: true, roundedCorners: true, backgroundColor: '#eef2f5',
-      vibrancy: process.platform === 'darwin' ? 'popover' : undefined,
+      width: 360, height: 390, show: false, frame: linux, resizable: false, skipTaskbar: !linux,
+      alwaysOnTop: !linux, roundedCorners: true, backgroundColor: '#eef2f5',
+      vibrancy: mac ? 'popover' : undefined,
       webPreferences: {
         preload: fileURLToPath(new URL('./preload.cjs', import.meta.url)),
         nodeIntegration: false, contextIsolation: true, sandbox: true, devTools: !app.isPackaged,
       },
     });
-    panel.on('blur', () => panel.hide());
+    if (!linux) panel.on('blur', () => panel.hide());
+    panel.on('close', (event) => {
+      if (!quitting) { event.preventDefault(); panel.hide(); }
+    });
     panel.webContents.on('will-navigate', (event) => event.preventDefault());
     panel.webContents.on('will-attach-webview', (event) => event.preventDefault());
     panel.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     panel.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
     panel.webContents.session.setPermissionCheckHandler(() => false);
-    tray = new Tray(icon());
-    tray.setToolTip('League of AI');
-    tray.on('click', togglePanel);
     const korean = app.getLocale().startsWith('ko');
-    tray.on('right-click', () => {
-      panel.hide();
-      tray.popUpContextMenu(Menu.buildFromTemplate([
-        { label: korean ? '패널 열기' : 'Open panel', click: togglePanel },
+    try { tray = new Tray(icon()); } catch (error) { if (!linux) throw error; }
+    if (tray) {
+      tray.setToolTip('League of AI');
+      tray.on('click', togglePanel);
+      const context = Menu.buildFromTemplate([
+        { label: korean ? '패널 열기' : 'Open panel', click: () => { if (panel.isVisible()) panel.focus(); else togglePanel(); } },
         { label: korean ? '웹 리그 열기' : 'Open web league', click: () => void openSite() },
         { type: 'separator' },
         { label: korean ? '종료' : 'Quit', click: () => app.quit() },
-      ]));
-    });
+      ]);
+      if (linux) tray.setContextMenu(context);
+      else tray.on('right-click', () => { panel.hide(); tray.popUpContextMenu(context); });
+    }
     // Load the renderer first so an OS credential prompt cannot prevent showing the tray.
     await panel.loadURL(html);
     readyToShow = true;
