@@ -1,5 +1,8 @@
 **
 !server.mjs
 !collector.mjs
+!google-auth.mjs
+!package.json
+!package-lock.json
 !public/
 !public/**

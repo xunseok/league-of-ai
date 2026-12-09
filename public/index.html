@@ -59,7 +59,13 @@
     </div>
     <p id="notice" class="notice muted" role="status" hidden></p>
     <section id="welcome">
-      <form id="register">
+      <div id="google-signin-panel" hidden>
+        <button type="button" class="primary" id="google-signin" data-text="googleSignIn">Google 계정으로 로그인</button>
+        <p class="muted small" data-text="googleLegacyHint">기존 사용자는 먼저 복구 키로 로그인한 다음 Google 계정을 연결하세요.</p>
+      </div>
+      <form id="register" hidden>
+        <p class="muted small" id="google-preview-note" data-text="googlePreview" hidden></p>
+        <p class="muted small" id="google-register-note" data-text="googleChooseNickname" hidden>Google 계정 확인이 끝났어요. 이제 별명을 정하세요.</p>
         <label><span data-text="nickname">닉네임</span><input name="nickname" maxlength="24" autocomplete="nickname" required></label>
         <button class="primary" data-text="createProfile">프로필 만들기</button>
       </form>
@@ -76,6 +82,14 @@
       <p class="muted small" data-text="recoveryNote">다른 브라우저에서 로그인하려면 이 키가 필요해요. 지금 저장해 두세요.</p>
     </section>
     <div id="member-settings" hidden>
+      <section id="google-account" hidden>
+        <h3 data-text="googleAccount">Google 계정</h3>
+        <p class="muted small" id="google-account-note"></p>
+        <div class="inline">
+          <button type="button" id="google-link-start" class="soft" data-text="googleLink" hidden>Google 계정 연결</button>
+          <button type="button" id="google-link-confirm" class="primary" data-text="googleApprove" hidden>이 프로필에 연결하기</button>
+        </div>
+      </section>
       <section>
         <h3 data-text="picks">대표 AI</h3>
         <p class="muted small" data-text="preferencesNote"></p>

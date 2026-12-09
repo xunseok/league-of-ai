@@ -19,6 +19,20 @@ const ko = {
   confirmDelete: '프로필과 기록을 삭제할까요? 내가 만든 친구 리그도 삭제됩니다.',
   invalidLabel: '문자, 숫자, 공백과 일반적인 기호를 사용하세요.', badKey: '복구 키를 확인하세요.',
   nicknameTaken: '이미 사용 중인 별명이에요. 다른 별명을 입력하세요.',
+  googleSignIn: 'Google 계정으로 로그인', googleAccount: 'Google 계정', googleLink: 'Google 계정 연결',
+  googleLegacyHint: '기존 프로필이 있다면 먼저 복구 키로 로그인한 다음 Google 계정을 연결하세요.',
+  googlePreview: 'Google 로그인을 시험 운영 중이에요. 당분간 기존 가입 방식도 사용할 수 있어요.',
+  googleChooseNickname: 'Google 계정 확인이 끝났어요. 새 프로필에 쓸 별명을 정하세요.',
+  googleSignedIn: 'Google 계정으로 로그인했어요.', googleLinked: 'Google 계정이 이 프로필에 연결됐어요.',
+  googleLinkHint: '지금 기록과 친구 리그를 유지하면서 Google 계정을 연결할 수 있어요.',
+  googleConfirm: 'Google 계정을 확인했어요. 아래 버튼을 누르면 현재 프로필과 연결됩니다.',
+  googleApprove: '이 프로필에 연결하기', googleAlreadyLinked: '이미 Google 계정이 연결된 프로필이에요.',
+  googleChooseOther: '다른 Google 계정 선택',
+  googleCancelled: 'Google 로그인을 취소했어요.',
+  googleFailed: 'Google 인증을 완료하지 못했어요. 다시 시도하세요.',
+  googleRequired: '먼저 Google 계정을 확인해 주세요. 인증이 만료됐다면 다시 시도하세요.',
+  googleConflict: '이 Google 계정은 다른 프로필에 연결돼 있어요. 계정이나 기록은 합치지 않았어요.',
+  googleBusy: '로그인 요청이 많아요. 잠시 후 다시 시도하세요.',
   roomMissing: '리그 또는 초대 코드를 확인하세요.', deviceLimit: '연결할 수 있는 기기 수에 도달했어요.',
   generic: '연결을 확인하고 다시 시도하세요.', retry: '서버 연결이 끊겼어요. 표시된 값은 마지막 기록이에요.',
   loading: '불러오는 중…', storageHint: '받은 토큰 합계는 기기별로 합산돼요.',
@@ -46,6 +60,20 @@ const en = {
   confirmDelete: 'Delete your profile and records? Any leagues you created will also be deleted.',
   invalidLabel: 'Use letters, numbers, spaces, and ordinary punctuation.', badKey: 'Check your recovery key.',
   nicknameTaken: 'That nickname is already in use. Choose another one.',
+  googleSignIn: 'Sign in with Google', googleAccount: 'Google Account', googleLink: 'Connect a Google Account',
+  googleLegacyHint: 'Already have a profile? Sign in with its recovery key first, then connect Google.',
+  googlePreview: 'Google sign-in is in preview. Nickname-only sign-up is still available for now.',
+  googleChooseNickname: 'Google confirmed your account. Choose a nickname for your new profile.',
+  googleSignedIn: 'Signed in with Google.', googleLinked: 'Your Google Account is connected to this profile.',
+  googleLinkHint: 'Connect Google without losing your activity or friend leagues.',
+  googleConfirm: 'Google confirmed your account. Confirm below to connect it to this profile.',
+  googleApprove: 'Connect to this profile', googleAlreadyLinked: 'This profile is already connected to Google.',
+  googleChooseOther: 'Choose another Google Account',
+  googleCancelled: 'You cancelled Google sign-in.',
+  googleFailed: 'Google sign-in could not be completed. Try again.',
+  googleRequired: 'Confirm your Google Account first. If verification expired, try again.',
+  googleConflict: 'That Google Account belongs to another profile. No accounts or records were merged.',
+  googleBusy: 'Too many sign-in requests. Try again shortly.',
   roomMissing: 'Check the league or invite code.', deviceLimit: 'You’ve reached the connected device limit.',
   generic: 'Check your connection and try again.', retry: 'Connection lost. Showing the last received data.',
   loading: 'Loading…', storageHint: 'Token totals are added across devices.',
@@ -178,6 +206,16 @@ function renderFilters() {
 
 function renderSettings() {
   $('welcome').hidden = !!state?.player;
+  const auth = state?.auth ?? {};
+  $('google-signin-panel').hidden = !auth.google || auth.canRegister === true;
+  $('register').hidden = !state || (!!auth.google && !auth.canRegister && !auth.legacyRegistration);
+  $('google-register-note').hidden = !auth.canRegister;
+  $('google-preview-note').hidden = !auth.google || !auth.legacyRegistration || !!auth.canRegister;
+  $('google-account').hidden = !auth.google;
+  $('google-link-start').hidden = !!auth.linked;
+  $('google-link-start').dataset.text = auth.canLink ? 'googleChooseOther' : 'googleLink';
+  $('google-link-confirm').hidden = !auth.canLink;
+  $('google-account-note').textContent = t(auth.linked ? 'googleLinked' : auth.canLink ? 'googleConfirm' : 'googleLinkHint');
   $('member-settings').hidden = !state?.player;
   $('public-toggle').checked = !!state?.player?.publicLeague;
   $('profile-name').textContent = state?.player?.nickname ?? '';
@@ -284,8 +322,20 @@ function bind(name, submit) {
 
 bind('register', async (values) => {
   const { recoveryKey } = await api('register', values);
-  $('recovery-key').value = recoveryKey;
-  $('recovery').hidden = false;
+  if (recoveryKey) {
+    $('recovery-key').value = recoveryKey;
+    $('recovery').hidden = false;
+  } else notice = 'googleSignedIn';
+});
+for (const [button, mode] of [['google-signin', 'signIn'], ['google-link-start', 'link']]) {
+  $(button).onclick = (event) => void act(event.currentTarget, async () => {
+    const { url } = await api('google/start', { mode });
+    location.assign(url);
+  });
+}
+$('google-link-confirm').onclick = (event) => void act(event.currentTarget, async () => {
+  await api('google/link', {});
+  notice = 'googleLinked';
 });
 bind('login', ({ key }) => api('login', { key: key.trim() }));
 bind('add-device', async (values) => {
@@ -351,6 +401,14 @@ for (const [button, path] of [['logout', 'logout'], ['delete-account', 'account/
     if (button === 'delete-account' && !window.confirm(t('confirmDelete'))) return;
     void act(event.currentTarget, async () => { await api(path, {}); room = ''; clearKeys(); });
   };
+}
+const callbackLocation = new URL(location.href);
+const callbackNotice = callbackLocation.searchParams.get('google');
+if (['googleSignedIn', 'googleChooseNickname', 'googleConfirm', 'googleCancelled', 'googleFailed'].includes(callbackNotice)) {
+  notice = callbackNotice;
+  callbackLocation.searchParams.delete('google');
+  history.replaceState(history.state, '', callbackLocation);
+  $('settings-dialog').showModal();
 }
 render();
 void refresh({ settings: true });

@@ -10,6 +10,9 @@ services:
       - ALL
     environment:
       PUBLIC_ORIGIN: https://${LEAGUE_DOMAIN:?Set LEAGUE_DOMAIN to your hostname}
+    env_file:
+      - path: ./.oauth.env
+        required: false
     volumes:
       - league-data:/var/lib/league
     healthcheck:

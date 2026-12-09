@@ -6,11 +6,12 @@ A weekly token league for supported AI coding tools. Pin two tools and pick one 
 
 ## 실행 · Run
 
-Node.js 24 이상에서 프로젝트 디렉터리 안에서 실행하세요. 별도 패키지 설치 없이 Windows, macOS, Linux에서 실행할 수 있습니다.
+Node.js 24 이상에서 프로젝트 디렉터리 안에서 실행하세요. Windows, macOS, Linux를 지원합니다.
 
-Run these commands from this project directory with Node.js 24 or newer. No third-party packages are required on Windows, macOS, or Linux.
+Run these commands from this project directory with Node.js 24 or newer. The server supports Windows, macOS and Linux.
 
 ```sh
+npm ci --ignore-scripts
 npm start
 ```
 
@@ -42,7 +43,36 @@ docker compose ps
 
 For updates, run `docker compose up -d --build --wait` again from the same directory. Accounts and activity persist in the `league-data` volume. `docker compose down -v` deletes those volumes. Back up the database with SQLite's online backup facility or snapshot the volume while the app is stopped.
 
-## 실시간 토큰 연결 · Live token sync
+## Google 로그인 설정 · Google sign-in setup
+
+기본값은 꺼짐입니다. 활성화하면 **새 프로필은 Google 로그인 후에만 생성**되고, Google 계정 하나당 프로필 하나만 허용합니다. 기존 사용자는 복구 키로 로그인한 뒤 **연결 및 설정 → Google 계정 연결 → 이 프로필에 연결하기**를 누릅니다. 이름, 기기 및 리그는 그대로 유지합니다. Google의 이메일·프로필 사진·액세스 토큰은 저장하지 않습니다.
+
+This feature is off by default. When enabled, a Google Account is required for new profiles, with one profile per Google Account. Existing users sign in with their recovery key first, then choose **Connect a Google Account** and confirm the link. Their nickname, devices and leagues stay intact. The app does not store Google emails, profile images or access tokens.
+
+1. Google Auth Platform의 **Clients → Create client → Web application**으로 이동합니다. **Authorized redirect URIs**에 `https://league.tokenfuel.app/auth/google/callback`을 등록합니다. 다른 서버라면 실제 HTTPS 주소로 바꾸되 경로는 같습니다. 먼저 테스트 사용자로 기존 프로필 연결과 새 가입을 각각 검증하세요.
+2. 운영 서버의 프로젝트 폴더에만 `.oauth.env`를 만들고 읽기 권한을 제한합니다(`chmod 600 .oauth.env`). GitHub, 채팅, 화면 캡처에 비밀 값을 공유하지 마세요.
+3. 아래 값을 서버에 설정한 뒤, `docker compose up -d --build --no-deps --wait app`으로 앱 서비스만 교체합니다. 파일이 없거나 활성화 값이 `1`이 아니면 기존 가입 방식은 바뀌지 않습니다.
+
+1. Create a **Web application** OAuth client in Google Auth Platform. Register `https://league.tokenfuel.app/auth/google/callback` under **Authorized redirect URIs** (use your actual HTTPS hostname if self-hosting). Verify existing-profile linking and new-profile registration with test users before switching production access.
+2. Store credentials only in a restricted `.oauth.env` on the server (`chmod 600 .oauth.env`). Do not share them in GitHub, chat or screenshots.
+3. Set the variables below, then run `docker compose up -d --build --no-deps --wait app`. Missing the file or leaving the enable flag off preserves the current signup method.
+
+```dotenv
+GOOGLE_LOGIN_ENABLED=1
+GOOGLE_SIGNUP_REQUIRED=1
+GOOGLE_CLIENT_ID=<web-client-id>
+GOOGLE_CLIENT_SECRET=<web-client-secret>
+```
+
+OAuth 콜백 URL은 `/auth/google/callback`이 붙으며, `PUBLIC_ORIGIN`(Compose에서 자동 지정)과 일치해야 합니다. 자세한 클라이언트 설정은 [Google OpenID Connect 안내](https://developers.google.com/identity/openid-connect/openid-connect)를 참고하세요.
+
+운영 환경에서 Google 로그인을 먼저 시험하려면 일시적으로 `GOOGLE_SIGNUP_REQUIRED=0`을 사용하세요. 실제 로그인과 테스트 대상자 접근을 확인한 뒤 `1`로 바꿔야 별명만으로 새 계정을 만들 수 없게 됩니다.
+
+The callback uses `/auth/google/callback` and must match the configured `PUBLIC_ORIGIN` (set by Compose). See [Google’s OpenID Connect setup guide](https://developers.google.com/identity/openid-connect/openid-connect).
+
+To preview Google sign-in on the live site, temporarily set `GOOGLE_SIGNUP_REQUIRED=0`. Switch to `1` after verifying a real login and confirming audience access. This is what disables nickname-only registration.
+
+## 기기 연결 절차 · Connect a device
 
 공식 리그를 사용한다면 [기기 연결 가이드 · Device setup guide](docs/device-setup.md)를 따라 하세요.
 

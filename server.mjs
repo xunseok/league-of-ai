@@ -5,6 +5,7 @@ import { dirname, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 import { defaultPreferences, isBoard, isProvider, validPreferences } from './public/providers.mjs';
+import { googleAuthFromEnv, googleCallbackPath } from './google-auth.mjs';
 
 const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
@@ -17,8 +18,17 @@ const assets = new Map([
 const categories = new Set(['chat', 'code', 'image', 'video', 'audio', 'other']);
 const safeLabel = /^[\p{L}\p{N}\p{M} ._&+()/-]+$/u;
 const sessionPattern = /^[a-f0-9]{64}$/;
+const webSessionPattern = /^g_[a-f0-9]{64}$/;
+const freshSecret = () => randomBytes(32).toString('hex');
 const digest = (value) => createHash('sha256').update(value).digest('hex');
 const dayString = (date) => date.toISOString().slice(0, 10);
+const flowSeconds = 600;
+const sessionSeconds = 2_592_000;
+
+function readCookie(request, name) {
+  const item = request.headers.cookie?.split(/;\s*/).find((part) => part.startsWith(name + '='));
+  return item?.slice(name.length + 1);
+}
 
 export function currentWeek(now) {
   const start = new Date(`${dayString(now)}T00:00:00Z`);
@@ -89,7 +99,10 @@ async function payload(request) {
   return parsed;
 }
 
-export function createLeague({ filename = ':memory:', clock = () => new Date(), secureCookies = false, publicOrigin } = {}) {
+export function createLeague({
+  filename = ':memory:', clock = () => new Date(), secureCookies = false, publicOrigin, googleAuth,
+  googleSignupRequired = !!googleAuth,
+} = {}) {
   const expectedOrigin = publicOrigin && new URL(publicOrigin).origin;
   if (filename !== ':memory:') mkdirSync(dirname(resolve(filename)), { mode: 0o700, recursive: true });
   const db = new DatabaseSync(filename);
@@ -100,6 +113,17 @@ export function createLeague({ filename = ':memory:', clock = () => new Date(), 
       id TEXT PRIMARY KEY, nickname TEXT NOT NULL, secret_hash TEXT UNIQUE NOT NULL,
       public_league INTEGER NOT NULL DEFAULT 0
     );
+    CREATE TABLE IF NOT EXISTS google_accounts (
+      subject_key TEXT PRIMARY KEY,
+      player_id TEXT UNIQUE NOT NULL REFERENCES players(id) ON DELETE CASCADE
+    );
+    CREATE TABLE IF NOT EXISTS web_sessions (
+      token_hash TEXT PRIMARY KEY,
+      player_id TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+      expires_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS web_sessions_expiry ON web_sessions(expires_at);
+    CREATE INDEX IF NOT EXISTS web_sessions_player ON web_sessions(player_id);
     CREATE TABLE IF NOT EXISTS activity (
       id TEXT PRIMARY KEY, player_id TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
       day TEXT NOT NULL, provider TEXT NOT NULL COLLATE NOCASE,
@@ -134,11 +158,77 @@ export function createLeague({ filename = ':memory:', clock = () => new Date(), 
   `);
   enforceNicknameUniqueness(db);
 
-  const cookie = (secret) => `league_session=${secret}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${secret ? 2592000 : 0}${secureCookies ? '; Secure' : ''}`;
+  const resultCookie = (name, secret, age, site = 'Strict') => `${name}=${secret}; Path=/; HttpOnly; SameSite=${site}; Max-Age=${secret ? age : 0}${secureCookies ? '; Secure' : ''}`;
+  const cookie = (secret) => resultCookie('league_session', secret, sessionSeconds);
+  const flowCookie = (secret) => resultCookie('league_google_flow', secret, flowSeconds, 'Lax');
+  const setupCookie = (secret) => resultCookie('league_google_setup', secret, flowSeconds);
+  const oauth = new Map();
+  const takeOAuth = (kind, token, now) => {
+    if (!sessionPattern.test(token ?? '')) return undefined;
+    const entry = oauth.get(token);
+    return entry?.kind === kind && entry.expires > now ? entry : undefined;
+  };
+  const holdOAuth = (kind, data, now) => {
+    for (const [secret, entry] of oauth) if (entry.expires <= now) oauth.delete(secret);
+    if (oauth.size >= 2048) throw problem(429, 'googleBusy');
+    const secret = freshSecret();
+    oauth.set(secret, { ...data, kind, expires: now + flowSeconds * 1000 });
+    return secret;
+  };
+  const forgetOAuth = (request, response) => {
+    for (const [name, kind, clear] of [['league_google_flow', 'flow', flowCookie], ['league_google_setup', 'setup', setupCookie]]) {
+      const secret = readCookie(request, name);
+      if (!secret) continue;
+      if (oauth.get(secret)?.kind === kind) oauth.delete(secret);
+      response.appendHeader('Set-Cookie', clear(''));
+    }
+  };
   const playerFor = (secret) => sessionPattern.test(secret ?? '')
     ? db.prepare('SELECT id, nickname, public_league FROM players WHERE secret_hash = ?').get(digest(secret))
     : undefined;
-  const playerForRequest = (request) => playerFor(request.headers.cookie?.match(/(?:^|; *)league_session=([^;]+)/)?.[1]);
+  const playerForRequest = (request, now) => {
+    const secret = readCookie(request, 'league_session');
+    if (!webSessionPattern.test(secret ?? '')) return playerFor(secret);
+    return db.prepare(`
+      SELECT p.id, p.nickname, p.public_league
+      FROM web_sessions s JOIN players p ON p.id = s.player_id
+      WHERE s.token_hash = ? AND s.expires_at > ?
+    `).get(digest(secret), now);
+  };
+  const issueSession = (id, now) => {
+    db.prepare('DELETE FROM web_sessions WHERE expires_at <= ?').run(now);
+    const secret = 'g_' + freshSecret();
+    db.prepare('INSERT INTO web_sessions VALUES (?, ?, ?)').run(digest(secret), id, now + sessionSeconds * 1000);
+    return cookie(secret);
+  };
+  const revokeSession = (request) => {
+    const secret = readCookie(request, 'league_session');
+    if (webSessionPattern.test(secret ?? '')) db.prepare('DELETE FROM web_sessions WHERE token_hash = ?').run(digest(secret));
+  };
+  const googleForPlayer = (id) => id && db.prepare('SELECT subject_key FROM google_accounts WHERE player_id = ?').get(id);
+  const playerForGoogle = (key) => db.prepare('SELECT player_id FROM google_accounts WHERE subject_key = ?').get(key)?.player_id;
+  function createPlayer(nickname, secret) {
+    const id = randomUUID();
+    try {
+      db.prepare('INSERT INTO players (id, nickname, secret_hash, nickname_key) VALUES (?, ?, ?, ?)')
+        .run(id, nickname, digest(secret), nicknameKey(nickname));
+    } catch (error) {
+      if (error.message === 'nicknameTaken') throw problem(409, 'nicknameTaken');
+      throw error;
+    }
+    return id;
+  }
+  function transaction(work) {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const result = work();
+      db.exec('COMMIT');
+      return result;
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  }
   const roomsFor = (id) => db.prepare(`SELECT r.code, r.name FROM rooms r JOIN members m ON m.room_code = r.code WHERE m.player_id = ? ORDER BY r.name`).all(id);
   const preferencesFor = (id) => {
     const row = id && db.prepare('SELECT first_ai, second_ai, home FROM ui_preferences WHERE player_id = ?').get(id);
@@ -254,9 +344,42 @@ export function createLeague({ filename = ':memory:', clock = () => new Date(), 
         }
       }
 
-      const player = playerForRequest(request);
       const now = clock();
+      const player = playerForRequest(request, now.valueOf());
       const week = currentWeek(now);
+      const setupToken = readCookie(request, 'league_google_setup');
+      const setup = googleAuth && takeOAuth('setup', setupToken, now.valueOf());
+
+      if (method === 'GET' && pathname === googleCallbackPath) {
+        if (!googleAuth) throw problem(404, 'missing');
+        const redirect = (notice) => {
+          response.writeHead(303, { Location: '/?google=' + notice, 'Cache-Control': 'no-store' });
+          return response.end();
+        };
+        const flowToken = readCookie(request, 'league_google_flow');
+        const flow = takeOAuth('flow', flowToken, now.valueOf());
+        if (!flow || url.searchParams.getAll('state').length !== 1 || url.searchParams.get('state') !== flow.state) {
+          return redirect('googleFailed');
+        }
+        oauth.delete(flowToken);
+        response.appendHeader('Set-Cookie', flowCookie(''));
+        if (url.searchParams.get('error') === 'access_denied') return redirect('googleCancelled');
+        try {
+          const subjectKey = digest('google:' + await googleAuth.finish(url.search, flow));
+          const finishedAt = clock().valueOf();
+          const own = playerForGoogle(subjectKey);
+          if (flow.mode === 'signIn' && own) {
+            response.appendHeader('Set-Cookie', issueSession(own, finishedAt));
+            response.appendHeader('Set-Cookie', setupCookie(''));
+            return redirect('googleSignedIn');
+          }
+          const token = holdOAuth('setup', { mode: flow.mode, playerID: flow.playerID, subjectKey }, finishedAt);
+          response.appendHeader('Set-Cookie', setupCookie(token));
+          return redirect(flow.mode === 'link' ? 'googleConfirm' : 'googleChooseNickname');
+        } catch {
+          return redirect('googleFailed');
+        }
+      }
       if (method === 'GET' && pathname === '/api/tokens/device') {
         const device = deviceFor(request);
         const preferences = preferencesFor(device.id);
@@ -279,6 +402,13 @@ export function createLeague({ filename = ':memory:', clock = () => new Date(), 
           week, totals, devices, preferences, board, ranks: toolRanks(week, player, room, preferences.pinned),
           player: player ? { nickname: player.nickname, publicLeague: !!player.public_league } : null,
           rooms: player ? roomsFor(player.id) : [],
+          auth: {
+            google: !!googleAuth,
+            legacyRegistration: !googleAuth || !googleSignupRequired,
+            linked: !!(googleAuth && googleForPlayer(player?.id)),
+            canRegister: !!(googleAuth && !player && setup?.mode === 'signIn'),
+            canLink: !!(googleAuth && player && setup?.mode === 'link' && setup.playerID === player.id),
+          },
           ...standings,
         });
       }
@@ -297,6 +427,24 @@ export function createLeague({ filename = ':memory:', clock = () => new Date(), 
       }
       if (method !== 'POST' || !pathname.startsWith('/api/')) throw problem(404, 'missing');
       const data = await payload(request);
+
+      if (pathname === '/api/google/start') {
+        if (!googleAuth) throw problem(404, 'missing');
+        if (data.mode !== 'signIn' && data.mode !== 'link') throw problem(400, 'invalidRequest');
+        if (data.mode === 'signIn' && player) throw problem(409, 'alreadySignedIn');
+        if (data.mode === 'link' && !player) throw problem(401, 'signIn');
+        if (data.mode === 'link' && googleForPlayer(player.id)) throw problem(409, 'googleAlreadyLinked');
+        const state = freshSecret();
+        let start;
+        try { start = await googleAuth.start(state); }
+        catch { throw problem(503, 'googleFailed'); }
+        forgetOAuth(request, response);
+        const token = holdOAuth('flow', {
+          mode: data.mode, state, playerID: player?.id, nonce: start.nonce, verifier: start.verifier,
+        }, clock().valueOf());
+        response.appendHeader('Set-Cookie', flowCookie(token));
+        return send(200, { url: start.url });
+      }
 
       if (pathname === '/api/tokens/sync') {
         const { deviceID } = deviceFor(request);
@@ -325,30 +473,56 @@ export function createLeague({ filename = ':memory:', clock = () => new Date(), 
 
       if (pathname === '/api/register') {
         if (player) throw problem(409, 'alreadySignedIn');
+        const googleRegistration = googleAuth && setup?.mode === 'signIn';
+        if (googleAuth && googleSignupRequired && !googleRegistration) throw problem(403, 'googleRequired');
         const nickname = label(data.nickname, 24);
-        const secret = randomBytes(32).toString('hex');
-        try {
-          db.prepare('INSERT INTO players (id, nickname, secret_hash, nickname_key) VALUES (?, ?, ?, ?)')
-            .run(randomUUID(), nickname, digest(secret), nicknameKey(nickname));
-        } catch (error) {
-          if (error.message === 'nicknameTaken') throw problem(409, 'nicknameTaken');
-          throw error;
+        if (googleRegistration) {
+          const { session, created } = transaction(() => {
+            const current = playerForGoogle(setup.subjectKey);
+            if (current) return { session: issueSession(current, now.valueOf()), created: false };
+            const id = createPlayer(nickname, freshSecret());
+            db.prepare('INSERT INTO google_accounts VALUES (?, ?)').run(setup.subjectKey, id);
+            return { session: issueSession(id, now.valueOf()), created: true };
+          });
+          response.appendHeader('Set-Cookie', session);
+          forgetOAuth(request, response);
+          return send(created ? 201 : 200, {});
         }
+        const secret = freshSecret();
+        createPlayer(nickname, secret);
         response.setHeader('Set-Cookie', cookie(secret));
         return send(201, { recoveryKey: secret });
       }
       if (pathname === '/api/login') {
         if (typeof data.key !== 'string' || !playerFor(data.key)) throw problem(401, 'badKey');
+        revokeSession(request);
         response.setHeader('Set-Cookie', cookie(data.key));
+        forgetOAuth(request, response);
         return send(200, {});
       }
       if (pathname === '/api/logout') {
+        revokeSession(request);
         response.setHeader('Set-Cookie', cookie(''));
+        forgetOAuth(request, response);
         return send(200, {});
       }
       if (!player) throw problem(401, 'signIn');
 
       switch (pathname) {
+        case '/api/google/link': {
+          if (!googleAuth) throw problem(404, 'missing');
+          if (setup?.mode !== 'link' || setup.playerID !== player.id) throw problem(403, 'googleRequired');
+          transaction(() => {
+            const previous = googleForPlayer(player.id)?.subject_key;
+            const owner = playerForGoogle(setup.subjectKey);
+            if ((previous && previous !== setup.subjectKey) || (owner && owner !== player.id)) {
+              throw problem(409, 'googleConflict');
+            }
+            if (!previous) db.prepare('INSERT INTO google_accounts VALUES (?, ?)').run(setup.subjectKey, player.id);
+          });
+          forgetOAuth(request, response);
+          return send(200, {});
+        }
         case '/api/preferences': {
           if (!validPreferences(data)) throw problem(400, 'invalidPreferences');
           db.prepare(`
@@ -420,6 +594,7 @@ export function createLeague({ filename = ':memory:', clock = () => new Date(), 
         case '/api/account/delete': {
           db.prepare('DELETE FROM players WHERE id = ?').run(player.id);
           response.setHeader('Set-Cookie', cookie(''));
+          forgetOAuth(request, response);
           return send(200, {});
         }
         default: throw problem(404, 'missing');
@@ -437,10 +612,13 @@ export function createLeague({ filename = ':memory:', clock = () => new Date(), 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const host = process.env.HOST ?? '127.0.0.1';
   const port = Number(process.env.PORT ?? 4173);
+  const googleAuth = googleAuthFromEnv(process.env);
   const server = createLeague({
     filename: process.env.LEAGUE_DB ?? './data/league.sqlite',
     secureCookies: process.env.SECURE_COOKIES === '1',
     publicOrigin: process.env.PUBLIC_ORIGIN,
+    googleAuth,
+    googleSignupRequired: !!googleAuth && process.env.GOOGLE_SIGNUP_REQUIRED !== '0',
   })
     .listen(port, host, () => console.log(`League of AI: http://${host}:${port}`));
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => server.close());
